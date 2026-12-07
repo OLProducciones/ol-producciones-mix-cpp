@@ -1,0 +1,24 @@
+﻿TÉRMINOS DE LICENCIA Y CONDICIONES DE USO
+Ol Producciones Mix - OL Producciones
+
+1. Titularidad. Esta aplicación, incluidos su código, su diseño, su nombre y su logotipo, es propiedad de OL Producciones (Osvaldo Luis Ortiz Martínez, Ecuador) y está protegida por las leyes de derechos de autor.
+
+2. Licencia de uso. OL Producciones te concede una licencia gratuita, personal, no exclusiva e intransferible para instalar y usar esta aplicación en tus propios dispositivos, solo con fines personales y no comerciales.
+
+3. Lo que no está permitido. No puedes: vender, alquilar ni cobrar por esta aplicación o por copias de ella; modificarla, descompilarla ni crear obras derivadas; quitar o alterar los créditos y avisos de derechos de autor; usarla para actividades ilegales.
+
+4. Contenido de terceros. La música y los archivos de audio que reproduzcas con esta aplicación pertenecen a sus respectivos dueños. Esta aplicación no incluye, aloja ni distribuye música; solo reproduce los archivos que el usuario carga desde su propio equipo. Cada usuario es responsable de respetar las licencias y los derechos de autor del contenido que reproduce.
+
+5. Sin garantía. La aplicación se ofrece "tal cual", sin garantías de ningún tipo. OL Producciones no garantiza que funcione sin errores ni interrupciones.
+
+6. Limitación de responsabilidad. En la medida permitida por la ley, OL Producciones no responde por daños directos o indirectos derivados del uso o la imposibilidad de uso de esta aplicación.
+
+7. Privacidad. Esta aplicación no recopila, almacena ni comparte datos personales de sus usuarios.
+
+8. Cambios. Estos términos pueden actualizarse con nuevas versiones de la aplicación. La versión vigente se publicará junto con cada actualización.
+
+9. Ley aplicable. Estos términos se rigen por las leyes de la República del Ecuador.
+
+10. Componentes de terceros. Esta aplicación incluye, sin cambios, el cliente de control de NVDA (NVDA Controller Client, de NV Access, licencia LGPL 2.1; su texto está en la carpeta NVDA) para que los avisos los diga la voz de NVDA, y la biblioteca de audio NAudio (licencia MIT). Las canciones de los packs de música que se descargan desde el programa son de sus autores y tienen licencias Creative Commons (CC BY o CC0); cada pack trae su archivo CREDITOS con el autor, la licencia y la fuente. Esos componentes siguen sus propias licencias.
+
+Última actualización: 6 de diciembre de 2026

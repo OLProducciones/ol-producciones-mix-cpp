@@ -1,0 +1,413 @@
+// Ol Producciones Mix (C++) - M1: 4 platos, volúmenes, fundidos, automix y voz.
+// Creado por Osvaldo Luis Ortiz Martínez. Accesible con NVDA; todo con teclado.
+#include <windows.h>
+#include <commctrl.h>
+#include <shlobj.h>
+#include <string>
+#include <vector>
+#include "audio.h"
+#include "voice.h"
+
+#pragma comment(lib, "comctl32")
+
+static const wchar_t* CLASE = L"OLMIX_VENTANA";
+static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
+static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
+static const UINT MSG_TERMINO = WM_APP + 10;
+
+static HWND g_ventana = nullptr;
+static HWND g_nombreTxt[4]{}, g_cargar[4]{}, g_play[4]{}, g_vol[4]{}, g_fundir[4]{};
+static bool g_automix = false;
+static HFONT g_fuente = nullptr;
+
+static std::wstring CarpetaExe() {
+    wchar_t dir[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    wchar_t* b = wcsrchr(dir, L'\\');
+    if (b) *(b + 1) = 0;
+    return dir;
+}
+
+static std::wstring CarpetaRecordada() {
+    std::wstring f = CarpetaExe() + L"carpeta-musica.txt";
+    HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        char buf[1024]{};
+        DWORD leidos = 0;
+        ReadFile(h, buf, sizeof(buf) - 1, &leidos, nullptr);
+        CloseHandle(h);
+        int n = MultiByteToWideChar(CP_UTF8, 0, buf, -1, nullptr, 0);
+        if (n > 1) {
+            std::wstring r(n, 0);
+            MultiByteToWideChar(CP_UTF8, 0, buf, -1, r.data(), n);
+            r.resize(n - 1);
+            if (GetFileAttributesW(r.c_str()) != INVALID_FILE_ATTRIBUTES) return r;
+        }
+    }
+    // Carpeta de packs si existe.
+    wchar_t docs[MAX_PATH]{};
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_MYDOCUMENTS, nullptr, 0, docs))) {
+        std::wstring packs = std::wstring(docs) + L"\\Ol Producciones Mix\\Packs de música";
+        if (GetFileAttributesW(packs.c_str()) != INVALID_FILE_ATTRIBUTES) return packs;
+        return docs;
+    }
+    return CarpetaExe();
+}
+
+static void RecordarCarpeta(const std::wstring& rutaArchivo) {
+    std::wstring carpeta = rutaArchivo;
+    size_t b = carpeta.find_last_of(L"\\/");
+    if (b == std::wstring::npos) return;
+    carpeta.resize(b);
+    std::wstring f = CarpetaExe() + L"carpeta-musica.txt";
+    HANDLE h = CreateFileW(f.c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    int n = WideCharToMultiByte(CP_UTF8, 0, carpeta.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string u(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, carpeta.c_str(), -1, u.data(), n, nullptr, nullptr);
+    DWORD esc = 0;
+    WriteFile(h, u.c_str(), n - 1, &esc, nullptr);
+    CloseHandle(h);
+}
+
+static std::wstring SegundosTexto(double s) {
+    if (s < 60) return std::to_wstring((int)(s + 0.5)) + L" segundos";
+    int m = (int)(s / 60 + 0.5);
+    return std::to_wstring(m) + (m == 1 ? L" minuto" : L" minutos");
+}
+
+static void ActualizarBotonPlay(int i) {
+    audio::Plato p = audio::Info(i);
+    std::wstring t;
+    if (p.sonando && !p.pausado) t = L"Pausar plato " + std::to_wstring(i + 1);
+    else t = L"Reproducir plato " + std::to_wstring(i + 1);
+    SetWindowTextW(g_play[i], t.c_str());
+}
+
+static void CargarEnPlato(int i) {
+    wchar_t archivo[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_ventana;
+    std::wstring ini = CarpetaRecordada();
+    ofn.lpstrInitialDir = ini.c_str();
+    ofn.lpstrFile = archivo;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrFilter = L"Música (*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg)\0*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg\0Todos (*.*)\0*.*\0";
+    ofn.lpstrTitle = L"Elige la música para el plato";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetOpenFileNameW(&ofn)) return;
+    std::wstring err;
+    if (!audio::Cargar(i, archivo, err)) {
+        voz::Decir(L"No se pudo cargar en el plato " + std::to_wstring(i + 1) + L". " + err);
+        return;
+    }
+    RecordarCarpeta(archivo);
+    audio::Plato p = audio::Info(i);
+    SetWindowTextW(g_nombreTxt[i], (L"Plato " + std::to_wstring(i + 1) + L": " + p.nombre).c_str());
+    ActualizarBotonPlay(i);
+    voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" cargado con " + p.nombre +
+               L". No suena todavía. Pulsa Intro o la tecla Q para reproducir.");
+    SetFocus(g_play[i]);
+}
+
+static int PlatoDesdeFoco() {
+    HWND f = GetFocus();
+    for (int i = 0; i < 4; i++) {
+        if (f == g_cargar[i] || f == g_play[i] || f == g_vol[i] || f == g_fundir[i] || f == g_nombreTxt[i])
+            return i;
+    }
+    return -1;
+}
+
+static void PlayPausa(int i) {
+    audio::Plato p = audio::Info(i);
+    if (!p.cargado) {
+        voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música. Pulsa espacio para cargar.");
+        return;
+    }
+    if (p.sonando && !p.pausado) {
+        audio::Pausar(i);
+        voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" en pausa.");
+    } else {
+        audio::Reproducir(i);
+        voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" sonando, " + p.nombre + L".");
+    }
+    ActualizarBotonPlay(i);
+}
+
+// Tecla Q: si no suena, reproduce; si suena, detiene rápido y vuelve al cue.
+static void TeclaQ() {
+    int i = PlatoDesdeFoco();
+    if (i < 0) {
+        auto todos = audio::InfoTodos();
+        for (int k = 0; k < 4; k++) if (todos[k].sonando) { i = k; break; }
+        if (i < 0) for (int k = 0; k < 4; k++) if (todos[k].cargado) { i = k; break; }
+    }
+    if (i < 0) { voz::Decir(L"Ningún plato tiene música. Primero carga un archivo."); return; }
+    audio::Plato p = audio::Info(i);
+    if (!p.cargado) { voz::Decir(L"Ningún plato tiene música. Primero carga un archivo."); return; }
+    if (!p.sonando || p.pausado) {
+        audio::Reproducir(i);
+        ActualizarBotonPlay(i);
+        voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" sonando, " + p.nombre + L".");
+    } else {
+        audio::Parar(i);
+        ActualizarBotonPlay(i);
+        voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" detenido, de vuelta en el cue, segundo " +
+                   std::to_wstring((int)(p.cueSeg + 0.5)) + L". Pulsa Q para tocar desde ahí.");
+    }
+}
+
+static void Fundir(int i) {
+    audio::Plato p = audio::Info(i);
+    if (!p.cargado) {
+        voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música.");
+        return;
+    }
+    audio::FundirHacia(i);
+    ActualizarBotonPlay(i);
+    voz::Decir(L"Fundido hacia el plato " + std::to_wstring(i + 1) + L".");
+}
+
+static void MezclaManual() {
+    auto todos = audio::InfoTodos();
+    int actual = -1;
+    for (int k = 3; k >= 0; k--) if (todos[k].sonando) { actual = k; break; }
+    for (int d = 1; d <= 4; d++) {
+        int sig = ((actual < 0 ? 0 : actual) + d) % 4;
+        if (sig == actual) continue;
+        if (todos[sig].cargado) { Fundir(sig); return; }
+    }
+    voz::Decir(L"No hay ningún plato con música para mezclar.");
+}
+
+static void AlternarAutomix() {
+    g_automix = !g_automix;
+    voz::Decir(g_automix ? L"Automix encendido. Cuando una canción se acabe, fundo solo hacia el siguiente plato con música."
+                         : L"Automix apagado.");
+}
+
+static void AutomixSiCorresponde(int terminado) {
+    if (!g_automix) return;
+    auto todos = audio::InfoTodos();
+    for (int d = 1; d <= 4; d++) {
+        int sig = (terminado + d) % 4;
+        if (todos[sig].cargado) {
+            audio::FundirHacia(sig);
+            ActualizarBotonPlay(sig);
+            voz::Decir(L"Automix: fundido hacia el plato " + std::to_wstring(sig + 1) + L".");
+            return;
+        }
+    }
+}
+
+static void AvisosDeTiempo() {
+    static const wchar_t* frases[] = { L"", L"le quedan 5 minutos", L"le queda 1 minuto",
+                                       L"le quedan 30 segundos", L"le quedan 10 segundos" };
+    for (int i = 0; i < 4; i++) {
+        int av = audio::AvisoPendiente(i);
+        if (av > 0) {
+            audio::TocarWav(CarpetaExe() + L"Efectos\\campanita.wav");
+            voz::Decir(L"Al plato " + std::to_wstring(i + 1) + L" " + frases[av] + L".");
+        }
+    }
+}
+
+static void MostrarComandos(HWND padre) {
+    static const wchar_t* lineas[] = {
+        L"Barra espaciadora: cargar música en el plato donde estás",
+        L"Intro: reproducir o pausar el plato donde estás",
+        L"Q: poner la canción del plato donde estás; si ya suena, se detiene rápido y vuelve al punto de cue",
+        L"Control más Shift más 1, 2, 3 o 4: reproducir o pausar ese plato",
+        L"F1, F2, F3 o F4: fundido cruzado hacia el plato 1, 2, 3 o 4",
+        L"Control más M: mezcla manual hacia el siguiente plato con música",
+        L"Control más Shift más M: encender o apagar el automix",
+        L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
+        L"H: abrir esta lista de comandos",
+        L"Tabulador: recorrer los botones",
+        L"Escape: cerrar esta lista",
+    };
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"#32770", L"Lista de comandos",
+                               WS_VISIBLE | WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                               120, 120, 640, 420, padre, nullptr, nullptr, nullptr);
+    HWND lista = CreateWindowExW(0, L"LISTBOX", nullptr,
+                                 WS_VISIBLE | WS_CHILD | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY,
+                                 10, 10, 615, 370, dlg, (HMENU)1, nullptr, nullptr);
+    SendMessageW(lista, WM_SETFONT, (WPARAM)g_fuente, TRUE);
+    for (auto& l : lineas) SendMessageW(lista, LB_ADDSTRING, 0, (LPARAM)l);
+    SendMessageW(lista, LB_SETCURSEL, 0, 0);
+    SetFocus(lista);
+    EnableWindow(padre, FALSE);
+    MSG msg;
+    while (IsWindow(dlg) && GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { DestroyWindow(dlg); break; }
+        if (msg.message == WM_CLOSE && msg.hwnd == dlg) { DestroyWindow(dlg); break; }
+        if (!IsDialogMessageW(dlg, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    EnableWindow(padre, TRUE);
+    SetForegroundWindow(padre);
+}
+
+static void AcercaDe(HWND padre) {
+    std::wstring t =
+        L"Ol Producciones Mix (versión C++, etapa 1)\r\n"
+        L"Creado por Osvaldo Luis Ortiz Martínez.\r\n\r\n"
+        L"Programa gratis y de código cerrado. Licencia de uso personal y no comercial. "
+        L"No se puede vender, copiar ni modificar. Los ritmos y sonidos incluidos son "
+        L"creación de Ol Producciones. Usa el cliente de control de NVDA (NV Access, LGPL 2.1).";
+    MessageBoxW(padre, t.c_str(), L"Acerca de y licencia", MB_OK | MB_ICONINFORMATION);
+}
+
+static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_CREATE: return 0;
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id >= ID_CARGAR && id < ID_CARGAR + 4) { CargarEnPlato(id - ID_CARGAR); return 0; }
+        if (id >= ID_PLAY && id < ID_PLAY + 4) { PlayPausa(id - ID_PLAY); return 0; }
+        if (id >= ID_FUNDIR && id < ID_FUNDIR + 4) { Fundir(id - ID_FUNDIR); return 0; }
+        if (id == ID_PARAR) { audio::PararTodos(); for (int i = 0; i < 4; i++) ActualizarBotonPlay(i); voz::Decir(L"Todos los platos parados."); return 0; }
+        if (id == ID_COMANDOS) { MostrarComandos(hwnd); return 0; }
+        if (id == ID_ACERCA) { AcercaDe(hwnd); return 0; }
+        return 0;
+    }
+    case WM_HSCROLL: {
+        HWND barra = (HWND)lp;
+        for (int i = 0; i < 4; i++) {
+            if (barra == g_vol[i]) {
+                int v = (int)SendMessageW(barra, TBM_GETPOS, 0, 0);
+                audio::PonerVolumen(i, v);
+                voz::Decir(L"Volumen del plato " + std::to_wstring(i + 1) + L", " + std::to_wstring(v) + L".");
+                return 0;
+            }
+        }
+        return 0;
+    }
+    case WM_TIMER: {
+        if (wp == 1) AvisosDeTiempo();
+        return 0;
+    }
+    case MSG_TERMINO: {
+        int i = (int)wp;
+        ActualizarBotonPlay(i);
+        voz::Decir(L"Terminó la canción del plato " + std::to_wstring(i + 1) + L".");
+        AutomixSiCorresponde(i);
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static HWND CrearControl(const wchar_t* clase, const wchar_t* texto, DWORD estilo,
+                         int x, int y, int w, int h, int id, DWORD estiloEx = 0) {
+    HWND c = CreateWindowExW(estiloEx, clase, texto,
+                             WS_VISIBLE | WS_CHILD | estilo,
+                             x, y, w, h, g_ventana, (HMENU)(INT_PTR)id,
+                             (HINSTANCE)GetWindowLongPtrW(g_ventana, GWLP_HINSTANCE), nullptr);
+    SendMessageW(c, WM_SETFONT, (WPARAM)g_fuente, TRUE);
+    return c;
+}
+
+// Atajos de teclado: se revisan en el bucle de mensajes, antes de que los
+// botones consuman las teclas. Devuelve true si la tecla ya quedó atendida.
+static bool AtajoTeclado(const MSG& msg) {
+    bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
+    bool shift = GetKeyState(VK_SHIFT) & 0x8000;
+    wchar_t clase[64]{};
+    GetClassNameW(GetFocus(), clase, 64);
+    bool enTexto = _wcsicmp(clase, L"Edit") == 0;
+    if (enTexto) return false;
+    switch (msg.wParam) {
+    case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
+    case 'H': if (!ctrl) { MostrarComandos(g_ventana); return true; } break;
+    case 'M':
+        if (ctrl && shift) { AlternarAutomix(); return true; }
+        if (ctrl) { MezclaManual(); return true; }
+        break;
+    case '1': case '2': case '3': case '4':
+        if (ctrl && shift) { PlayPausa((int)msg.wParam - '1'); return true; }
+        break;
+    case VK_F1: Fundir(0); return true;
+    case VK_F2: Fundir(1); return true;
+    case VK_F3: Fundir(2); return true;
+    case VK_F4: Fundir(3); return true;
+    }
+    return false;
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
+    InitCommonControlsEx(&icc);
+
+    g_fuente = CreateFontW(18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = ProcVentana;
+    wc.hInstance = inst;
+    wc.lpszClassName = CLASE;
+    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    RegisterClassW(&wc);
+
+    g_ventana = CreateWindowExW(0, CLASE, L"Ol Producciones Mix",
+                                WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                                760, 560, nullptr, nullptr, inst, nullptr);
+
+    for (int i = 0; i < 4; i++) {
+        int y = 20 + i * 100;
+        g_nombreTxt[i] = CrearControl(L"Static", (L"Plato " + std::to_wstring(i + 1) + L": sin música").c_str(),
+                                      SS_LEFT, 20, y, 700, 24, 900 + i);
+        g_cargar[i] = CrearControl(L"Button", (L"Cargar música en plato " + std::to_wstring(i + 1)).c_str(),
+                                   BS_PUSHBUTTON | WS_TABSTOP, 20, y + 30, 170, 34, ID_CARGAR + i);
+        g_play[i] = CrearControl(L"Button", (L"Reproducir plato " + std::to_wstring(i + 1)).c_str(),
+                                 BS_PUSHBUTTON | WS_TABSTOP, 200, y + 30, 170, 34, ID_PLAY + i);
+        g_fundir[i] = CrearControl(L"Button", (L"Fundido hacia plato " + std::to_wstring(i + 1)).c_str(),
+                                   BS_PUSHBUTTON | WS_TABSTOP, 380, y + 30, 170, 34, ID_FUNDIR + i);
+        g_vol[i] = CreateWindowExW(0, TRACKBAR_CLASSW, (L"Volumen del plato " + std::to_wstring(i + 1)).c_str(),
+                                   WS_VISIBLE | WS_CHILD | WS_TABSTOP | TBS_HORZ,
+                                   560, y + 30, 160, 34, g_ventana, (HMENU)(INT_PTR)(ID_VOL + i), inst, nullptr);
+        SendMessageW(g_vol[i], TBM_SETRANGE, TRUE, MAKELONG(0, 100));
+        SendMessageW(g_vol[i], TBM_SETPOS, TRUE, 80);
+        SendMessageW(g_vol[i], TBM_SETPAGESIZE, 0, 10);
+        // Nombre accesible para NVDA.
+        SetWindowTextW(g_vol[i], (L"Volumen del plato " + std::to_wstring(i + 1)).c_str());
+    }
+    int yb = 20 + 4 * 100;
+    CrearControl(L"Button", L"Parar todos los platos", BS_PUSHBUTTON | WS_TABSTOP, 20, yb, 220, 36, ID_PARAR);
+    CrearControl(L"Button", L"Lista de comandos, tecla H", BS_PUSHBUTTON | WS_TABSTOP, 250, yb, 220, 36, ID_COMANDOS);
+    CrearControl(L"Button", L"Acerca de y licencia", BS_PUSHBUTTON | WS_TABSTOP, 480, yb, 220, 36, ID_ACERCA);
+
+    if (!voz::Iniciar()) { /* sigue sin voz; la interfaz queda usable con NVDA */ }
+    if (!audio::Iniciar()) {
+        MessageBoxW(g_ventana, L"No se pudo iniciar el audio de Windows.", L"Ol Producciones Mix", MB_ICONERROR);
+    }
+
+    ShowWindow(g_ventana, mostrar);
+    UpdateWindow(g_ventana);
+    SetTimer(g_ventana, 1, 500, nullptr);
+
+    voz::Decir(L"Bienvenido a Ol Producciones Mix. Cuatro platos listos. Pulsa H para oír los comandos.");
+
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && AtajoTeclado(msg)) continue;
+        if (!IsDialogMessageW(g_ventana, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    KillTimer(g_ventana, 1);
+    audio::Cerrar();
+    voz::Cerrar();
+    DeleteObject(g_fuente);
+    return 0;
+}

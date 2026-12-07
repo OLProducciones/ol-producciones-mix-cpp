@@ -1,0 +1,30 @@
+name: build-windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configurar
+        run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+      - name: Compilar
+        run: cmake --build build --config Release
+      - name: Copiar DLL de NVDA y efectos
+        shell: pwsh
+        run: |
+          $out = "build/Release"
+          New-Item -ItemType Directory -Force -Path "$out/NVDA/x64" | Out-Null
+          if (Test-Path "runtime/NVDA/x64/nvdaControllerClient.dll") {
+            Copy-Item "runtime/NVDA/x64/nvdaControllerClient.dll" "$out/NVDA/x64/"
+          }
+          if (Test-Path "runtime/Efectos") {
+            Copy-Item "runtime/Efectos" "$out/Efectos" -Recurse
+          }
+      - name: Subir artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: olmix-cpp
+          path: build/Release/
