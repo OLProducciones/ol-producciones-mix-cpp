@@ -2,6 +2,7 @@
 // Creado por Osvaldo Luis Ortiz Martínez. Accesible con NVDA; todo con teclado.
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 #include <string>
 #include <vector>
