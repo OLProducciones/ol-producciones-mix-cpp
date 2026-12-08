@@ -754,6 +754,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
     CrearControl(L"Button", L"Acerca de y licencia", BS_PUSHBUTTON | WS_TABSTOP, 480, yb, 220, 36, ID_ACERCA);
 
     if (!voz::Iniciar()) { /* sigue sin voz; la interfaz queda usable con NVDA */ }
+    voz::Decir(L"Iniciando Ol Producciones Mix.");
     actualiza::EnlazarVentana(g_ventana, MSG_ACTUALIZA);
     actualiza::Iniciar([](const std::wstring& texto, const std::wstring& url) {
         voz::Decir(texto);
@@ -768,7 +769,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
     UpdateWindow(g_ventana);
     SetTimer(g_ventana, 1, 500, nullptr);
 
-    voz::Decir(L"Bienvenido a Ol Producciones Mix. Cuatro platos listos. Pulsa H para oír los comandos.");
+    voz::Decir(L"Ol Producciones Mix conectado.");
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
