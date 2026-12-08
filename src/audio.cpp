@@ -98,9 +98,22 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                 UINT32 quedan = libres;
                 float* dest = out;
                 while (quedan > 0) {
+                    if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg && p.posSeg >= p.lazoFinSeg - 0.001) {
+                        dec->IrA(p.lazoInicioSeg);
+                        p.posSeg = p.lazoInicioSeg;
+                    }
                     UINT32 pedir = quedan > 8192 ? 8192 : quedan;
+                    if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
+                        UINT32 hastaLazo = (UINT32)((p.lazoFinSeg - p.posSeg) * MUESTREO);
+                        if (hastaLazo < pedir) pedir = hastaLazo > 0 ? hastaLazo : 1;
+                    }
                     UINT32 leidos = efectos ? efectos->Leer(dec, tmp, pedir) : dec->Leer(tmp, pedir);
                     if (leidos == 0) {
+                        if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
+                            dec->IrA(p.lazoInicioSeg);
+                            p.posSeg = p.lazoInicioSeg;
+                            continue;
+                        }
                         p.sonando = false;
                         p.posSeg = p.cueSeg;
                         p.volActual = 0;
@@ -315,6 +328,90 @@ void PararGrabacion() {
 }
 
 bool Grabando() { return g_grab != nullptr; }
+
+bool MarcarLazoInicio(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado) return false;
+    p.lazoInicioSeg = p.posSeg;
+    p.lazoFinSeg = -1;
+    p.lazoActivo = false;
+    return true;
+}
+
+int MarcarLazoFin(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado || p.lazoInicioSeg < 0) return 0;
+    if (p.lazoActivo) {
+        p.lazoActivo = false;
+        p.lazoInicioSeg = -1;
+        p.lazoFinSeg = -1;
+        return 2;
+    }
+    if (p.posSeg <= p.lazoInicioSeg + 0.05) return 0; // el final tiene que ser después del inicio
+    p.lazoFinSeg = p.posSeg;
+    p.lazoActivo = true;
+    return 1;
+}
+
+int LazoAuto(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado || p.bpm <= 0) return -1;
+    if (p.lazoActivo && p.lazoInicioSeg >= 0) {
+        double tiempos = (p.lazoFinSeg - p.lazoInicioSeg) * p.bpm / 60.0;
+        if (tiempos < 5.5) { p.lazoFinSeg = p.lazoInicioSeg + 8 * 60.0 / p.bpm; return 8; }
+        if (tiempos < 12) { p.lazoFinSeg = p.lazoInicioSeg + 16 * 60.0 / p.bpm; return 16; }
+        p.lazoActivo = false; p.lazoInicioSeg = -1; p.lazoFinSeg = -1;
+        return 0;
+    }
+    p.lazoInicioSeg = p.posSeg;
+    p.lazoFinSeg = p.posSeg + 4 * 60.0 / p.bpm;
+    p.lazoActivo = true;
+    return 4;
+}
+
+bool LazoMitad(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.lazoActivo || p.lazoFinSeg <= p.lazoInicioSeg) return false;
+    double mitad = (p.lazoFinSeg - p.lazoInicioSeg) / 2.0;
+    if (mitad < 0.05) return false;
+    p.lazoFinSeg = p.lazoInicioSeg + mitad;
+    return true;
+}
+
+bool LazoDoble(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.lazoActivo || p.lazoFinSeg <= p.lazoInicioSeg) return false;
+    p.lazoFinSeg = p.lazoInicioSeg + (p.lazoFinSeg - p.lazoInicioSeg) * 2.0;
+    if (p.duracionSeg > 0 && p.lazoFinSeg > p.duracionSeg) p.lazoFinSeg = p.duracionSeg;
+    return true;
+}
+
+bool FijarHotCue(int i, int n) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado || n < 0 || n > 7) return false;
+    p.hotcues[n] = p.posSeg;
+    return true;
+}
+
+double IrAHotCue(int i, int n) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado || n < 0 || n > 7 || p.hotcues[n] < 0 || !p.decodificador) return -1;
+    ((Decodificador*)p.decodificador)->IrA(p.hotcues[n]);
+    p.posSeg = p.hotcues[n];
+    return p.hotcues[n];
+}
+
+void PonerHotCues(int i, const double cues[8]) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    for (int n = 0; n < 8; n++) g_platos[i].hotcues[n] = cues[n];
+}
 
 bool EnUso() {
     if (g_grab) return true;

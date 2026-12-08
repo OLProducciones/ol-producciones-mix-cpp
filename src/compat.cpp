@@ -138,3 +138,47 @@ int AutoTest() {
 }
 
 }
+
+std::wstring BuscarTono(const std::wstring& ruta) {
+    auto t = LeerTabla(CarpetaDatos() + L"\\tonos.txt");
+    auto it = t.find(ruta);
+    return it == t.end() ? L"" : it->second;
+}
+
+void GuardarTono(const std::wstring& ruta, const std::wstring& tono) {
+    auto t = LeerTabla(CarpetaDatos() + L"\\tonos.txt");
+    t[ruta] = tono;
+    GuardarTabla(CarpetaDatos() + L"\\tonos.txt", t);
+}
+
+void LeerHotCues(const std::wstring& ruta, double cues[8]) {
+    for (int n = 0; n < 8; n++) cues[n] = -1;
+    for (auto& ln : LeerLineas(CarpetaDatos() + L"\\hotcues.txt")) {
+        size_t p1 = ln.rfind(L'|');
+        if (p1 == std::wstring::npos) continue;
+        size_t p2 = ln.rfind(L'|', p1 - 1);
+        if (p2 == std::wstring::npos) continue;
+        if (ln.substr(0, p2) != ruta) continue;
+        int n = _wtoi(ln.substr(p2 + 1, p1 - p2 - 1).c_str());
+        if (n < 0 || n > 7) continue;
+        cues[n] = _wtof(ln.substr(p1 + 1).c_str());
+    }
+}
+
+void GuardarHotCue(const std::wstring& ruta, int n, double seg) {
+    // Reescribe el archivo sin las líneas de este ruta+n y agrega la nueva.
+    std::vector<std::wstring> quedan;
+    for (auto& ln : LeerLineas(CarpetaDatos() + L"\\hotcues.txt")) {
+        size_t p1 = ln.rfind(L'|');
+        if (p1 == std::wstring::npos) { quedan.push_back(ln); continue; }
+        size_t p2 = ln.rfind(L'|', p1 - 1);
+        if (p2 == std::wstring::npos) { quedan.push_back(ln); continue; }
+        if (ln.substr(0, p2) == ruta && _wtoi(ln.substr(p2 + 1, p1 - p2 - 1).c_str()) == n) continue;
+        quedan.push_back(ln);
+    }
+    wchar_t num[64];
+    swprintf(num, 64, L"%d|%.3f", n, seg);
+    quedan.push_back(ruta + L"|" + num);
+    std::ofstream f(CarpetaDatos() + L"\\hotcues.txt", std::ios::trunc | std::ios::binary);
+    for (auto& ln : quedan) f << AUtf8(ln) << "\r\n";
+}

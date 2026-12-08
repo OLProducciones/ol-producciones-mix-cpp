@@ -12,6 +12,7 @@
 #include "voice.h"
 #include "update.h"
 #include "compat.h"
+#include "tono.h"
 #include "packs.h"
 #include "biblioteca.h"
 
@@ -20,6 +21,7 @@
 static const wchar_t* CLASE = L"OLMIX_VENTANA";
 static const UINT MSG_ACTUALIZA = WM_APP + 7;
 static const UINT MSG_BPM = WM_APP + 8;
+static const UINT MSG_TONO = WM_APP + 9;
 static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
 static const int ID_GRABAR = 503;
@@ -123,6 +125,22 @@ static void CargarRutaEnPlato(int i, const std::wstring& ruta) {
                 }
             }).detach();
         }
+    }
+    // Hot cues guardados de esta canción (compartidos con la v1.22).
+    {
+        double cues[8];
+        compat::LeerHotCues(ruta, cues);
+        audio::PonerHotCues(i, cues);
+    }
+    // Tono musical: de la memoria compartida, o calculado en segundo plano.
+    if (compat::BuscarTono(ruta).empty()) {
+        std::thread([i, ruta] {
+            std::wstring t = tono::EstimarTono(ruta);
+            if (!t.empty()) {
+                compat::GuardarTono(ruta, t);
+                if (g_ventana) PostMessageW(g_ventana, MSG_TONO, (WPARAM)i, 0);
+            }
+        }).detach();
     }
     audio::Plato p = audio::Info(i);
     SetWindowTextW(g_nombreTxt[i], (L"Plato " + std::to_wstring(i + 1) + L": " + p.nombre).c_str());
@@ -371,6 +389,14 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         voz::Decir(L"Ritmo del plato " + std::to_wstring(i + 1) + L": " + std::to_wstring(b).substr(0, 5) + L" golpes por minuto, aproximado.");
         return 0;
     }
+    case MSG_TONO: {
+        int i = (int)wp;
+        audio::Plato p = audio::Info(i);
+        std::wstring t = compat::BuscarTono(p.archivo);
+        if (!t.empty())
+            voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" está en " + t + L". Pulsa T para oír con qué tonos combina.");
+        return 0;
+    }
     case MSG_TERMINO: {
         int i = (int)wp;
         ActualizarBotonPlay(i);
@@ -506,6 +532,22 @@ static bool AtajoTeclado(const MSG& msg) {
         if (ctrl) { MezclaManual(); return true; }
         break;
     case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': case '0':
+        if ((GetKeyState(VK_MENU) & 0x8000) && msg.wParam >= '1' && msg.wParam <= '8') {
+            int n = (int)msg.wParam - '1';
+            int i = PlatoEfectos();
+            if (shift) {
+                if (audio::FijarHotCue(i, n)) {
+                    audio::Plato p = audio::Info(i);
+                    compat::GuardarHotCue(p.archivo, n, p.hotcues[n]);
+                    voz::Decir(L"Hot cue " + std::to_wstring(n + 1) + L" fijado en el plato " + std::to_wstring(i + 1) + L". Se guarda solo para esta canción.");
+                } else voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música cargada.");
+            } else {
+                double s = audio::IrAHotCue(i, n);
+                if (s >= 0) voz::Decir(L"Hot cue " + std::to_wstring(n + 1) + L" del plato " + std::to_wstring(i + 1) + L", segundo " + std::to_wstring((int)(s + 0.5)) + L".");
+                else voz::Decir(L"El hot cue " + std::to_wstring(n + 1) + L" del plato " + std::to_wstring(i + 1) + L" no está fijado. Alt Shift " + std::to_wstring(n + 1) + L" lo fija donde estás.");
+            }
+            return true;
+        }
         if (ctrl && shift && msg.wParam >= '1' && msg.wParam <= '4') { PlayPausa((int)msg.wParam - '1'); return true; }
         if (shift && !ctrl && msg.wParam == '2') {
             audio::AlternarEcoMusica();
@@ -559,6 +601,61 @@ static bool AtajoTeclado(const MSG& msg) {
             audio::PonerKeylock(i, k);
             voz::Decir(k ? L"Keylock encendido en el plato " + std::to_wstring(i + 1) + L": al cambiar la velocidad el tono no cambia."
                          : L"Keylock apagado en el plato " + std::to_wstring(i + 1) + L".");
+            return true;
+        }
+        break;
+    case 'Z': {
+        if (ctrl) break;
+        int i = PlatoEfectos();
+        if (shift) {
+            int r = audio::LazoAuto(i);
+            if (r == -1) voz::Decir(L"Todavía no sé el ritmo de la canción del plato " + std::to_wstring(i + 1) + L"; cuando lo tenga, Shift Z arma el lazo automático.");
+            else if (r == 0) voz::Decir(L"Lazo automático apagado en el plato " + std::to_wstring(i + 1) + L".");
+            else voz::Decir(L"Lazo automático de " + std::to_wstring(r) + L" tiempos en el plato " + std::to_wstring(i + 1) + L". Otra vez Shift Z cambia o lo apaga.");
+        } else {
+            if (audio::MarcarLazoInicio(i))
+                voz::Decir(L"Inicio del lazo marcado en el plato " + std::to_wstring(i + 1) + L". Pulsa X donde quieras el final.");
+            else
+                voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música cargada.");
+        }
+        return true;
+    }
+    case 'X': {
+        if (ctrl || shift) break;
+        int i = PlatoEfectos();
+        int r = audio::MarcarLazoFin(i);
+        if (r == 1) voz::Decir(L"Lazo encendido en el plato " + std::to_wstring(i + 1) + L". Otra vez X lo apaga.");
+        else if (r == 2) voz::Decir(L"Lazo apagado en el plato " + std::to_wstring(i + 1) + L".");
+        else voz::Decir(L"Primero marca el inicio del lazo con la Z en el plato " + std::to_wstring(i + 1) + L".");
+        return true;
+    }
+    case 'T': {
+        if (ctrl || shift) break;
+        int i = PlatoEfectos();
+        audio::Plato p = audio::Info(i);
+        if (!p.cargado) { voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música cargada."); return true; }
+        std::wstring t = compat::BuscarTono(p.archivo);
+        if (t.empty()) voz::Decir(L"Todavía estoy calculando el tono del plato " + std::to_wstring(i + 1) + L". Intenta en un momento.");
+        else {
+            std::wstring comb = tono::Combinaciones(t);
+            if (!comb.empty()) voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" está en " + t + L". Combina bien con " + comb + L".");
+            else voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" está en " + t + L".");
+        }
+        return true;
+    }
+    case VK_OEM_COMMA:
+        if (shift && !ctrl) {
+            int i = PlatoEfectos();
+            voz::Decir(audio::LazoMitad(i) ? L"El lazo del plato " + std::to_wstring(i + 1) + L" se hizo la mitad."
+                                           : L"No hay un lazo encendido en el plato " + std::to_wstring(i + 1) + L".");
+            return true;
+        }
+        break;
+    case VK_OEM_PERIOD:
+        if (shift && !ctrl) {
+            int i = PlatoEfectos();
+            voz::Decir(audio::LazoDoble(i) ? L"El lazo del plato " + std::to_wstring(i + 1) + L" se hizo el doble."
+                                           : L"No hay un lazo encendido en el plato " + std::to_wstring(i + 1) + L".");
             return true;
         }
         break;

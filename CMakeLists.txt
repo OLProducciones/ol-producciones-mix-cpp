@@ -11,6 +11,7 @@ add_executable(olmix WIN32
     src/packs.cpp
     src/fx.cpp
     src/biblioteca.cpp
+    src/tono.cpp
 )
 target_link_libraries(olmix PRIVATE
     ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid wininet bcrypt

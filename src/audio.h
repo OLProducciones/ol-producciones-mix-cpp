@@ -27,6 +27,12 @@ struct Plato {
     float volPaso = 0.f;             // cambio por frame de audio durante fundido
     bool pausado = false;
     bool aviso5 = false, aviso1 = false, aviso30 = false, aviso10 = false;
+    // Lazos (Z marca el inicio, X el final y lo enciende)
+    double lazoInicioSeg = -1;
+    double lazoFinSeg = -1;
+    bool lazoActivo = false;
+    // Hot cues (Alt 1..8 salta, Alt Shift 1..8 fija); -1 = sin fijar
+    double hotcues[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
 };
 
 // Eventos que el motor comunica a la interfaz (siempre en el hilo de la interfaz).
@@ -96,5 +102,17 @@ bool IniciarGrabacion(const std::wstring& ruta);
 void PararGrabacion();
 bool Grabando();
 bool EnUso();   // true si algún plato suena o se está grabando (no actualizar entonces)
+
+// Lazos por plato (M4): mismas teclas que el Mix de siempre.
+bool MarcarLazoInicio(int i);   // Z: fija el inicio donde estás; false si el plato está vacío
+int MarcarLazoFin(int i);       // X: 1 lazo encendido, 2 lazo apagado, 0 no había inicio
+int LazoAuto(int i);            // Shift Z: 4, 8, 16 tiempos, 0 apagado (necesita BPM conocido; -1 si no hay)
+bool LazoMitad(int i);          // Shift coma: el lazo se hace la mitad
+bool LazoDoble(int i);          // Shift punto: el lazo se hace el doble
+
+// Hot cues por plato (M4).
+bool FijarHotCue(int i, int n); // Alt Shift 1..8: guarda la posición actual; n = 0..7
+double IrAHotCue(int i, int n); // Alt 1..8: salta al hot cue; -1 si no está fijado
+void PonerHotCues(int i, const double cues[8]); // se cargan al abrir la canción
 
 } // namespace audio

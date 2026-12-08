@@ -18,6 +18,14 @@ void RegistrarHistorial(const std::wstring& ruta);
 double BuscarBpm(const std::wstring& ruta);   // 0 si no está
 void GuardarBpm(const std::wstring& ruta, double bpm);
 
+// Tono musical recordado: tonos.txt, líneas "ruta|tono". Compartido con la v1.22.
+std::wstring BuscarTono(const std::wstring& ruta);   // vacío si no está
+void GuardarTono(const std::wstring& ruta, const std::wstring& tono);
+
+// Hot cues por canción: hotcues.txt, líneas "ruta|n|segundos" (n = 0..7).
+void LeerHotCues(const std::wstring& ruta, double cues[8]);   // -1 donde no hay
+void GuardarHotCue(const std::wstring& ruta, int n, double seg);
+
 // Tablas "clave|valor" (niveles.txt, tonos.txt) en los dos sentidos.
 std::map<std::wstring, std::wstring> LeerTabla(const std::wstring& archivo);
 void GuardarTabla(const std::wstring& archivo, const std::map<std::wstring, std::wstring>& t);
