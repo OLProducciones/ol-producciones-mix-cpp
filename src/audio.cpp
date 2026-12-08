@@ -26,6 +26,15 @@ static const int MUESTREO = 48000;
 
 
 static IMMDeviceEnumerator* g_enum = nullptr;
+// Preescucha (C): segundo dispositivo de salida (audífonos). Suena solo lo
+// marcado con preescucha; no sale por el máster ni entra a la grabación.
+static IMMDevice* g_cueDev = nullptr;
+static IAudioClient* g_cueCli = nullptr;
+static IAudioRenderClient* g_cueRender = nullptr;
+static HANDLE g_cueEvento = nullptr;
+static HANDLE g_cueHilo = nullptr;
+static volatile bool g_cueVivo = false;
+static UINT32 g_cueFramesBuffer = 0;
 static IMMDevice* g_dev = nullptr;
 static IAudioClient* g_cli = nullptr;
 static IAudioRenderClient* g_render = nullptr;
@@ -71,6 +80,58 @@ static void AplicarPasoFundido(Plato& p) {
     (void)antes;
 }
 
+// Mezcla los platos del bus indicado (cue=false máster, cue=true preescucha) en out.
+// Llamar con g_mutex tomado, desde el hilo de audio que corresponda.
+static void MezclarPlatosEn(float* out, UINT32 libres, float* tmp, bool cue) {
+    for (int i = 0; i < NUM_PLATOS; i++) {
+Plato& p = g_platos[i];
+if (p.preescucha != cue) continue;
+        if (!p.sonando || p.pausado || !p.decodificador) { p.volActual = 0; continue; }
+        Decodificador* dec = (Decodificador*)p.decodificador;
+        fx::CadenaFx* efectos = (fx::CadenaFx*)p.efectos;
+        UINT32 quedan = libres;
+        float* dest = out;
+        while (quedan > 0) {
+            if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg && p.posSeg >= p.lazoFinSeg - 0.001) {
+                dec->IrA(p.lazoInicioSeg);
+                p.posSeg = p.lazoInicioSeg;
+            }
+            UINT32 pedir = quedan > 8192 ? 8192 : quedan;
+            if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
+                UINT32 hastaLazo = (UINT32)((p.lazoFinSeg - p.posSeg) * MUESTREO);
+                if (hastaLazo < pedir) pedir = hastaLazo > 0 ? hastaLazo : 1;
+            }
+            UINT32 leidos = efectos ? efectos->Leer(dec, tmp, pedir) : dec->Leer(tmp, pedir);
+            if (leidos == 0) {
+                if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
+                    dec->IrA(p.lazoInicioSeg);
+                    p.posSeg = p.lazoInicioSeg;
+                    continue;
+                }
+                p.sonando = false;
+                p.posSeg = p.cueSeg;
+                p.volActual = 0;
+                if (g_ev.termino) {
+                    int idx = i;
+                    // El aviso se manda al hilo de la interfaz.
+                    PostMessageW(FindWindowW(L"OLMIX_VENTANA", nullptr),
+                                 WM_APP + 10, (WPARAM)idx, 0);
+                }
+                break;
+            }
+            for (UINT32 f = 0; f < leidos; f++) {
+                float v = p.volActual;
+                dest[f * 2] += tmp[f * 2] * v;
+                dest[f * 2 + 1] += tmp[f * 2 + 1] * v;
+                AplicarPasoFundido(p);
+                p.posSeg += 1.0 / MUESTREO;
+            }
+            dest += (size_t)leidos * CANALES;
+            quedan -= leidos;
+        }
+    }
+}
+
 static DWORD WINAPI HiloAudio(LPVOID) {
     // MMCSS para latencia estable.
     DWORD indice = 0;
@@ -90,52 +151,7 @@ static DWORD WINAPI HiloAudio(LPVOID) {
 
         {
             std::lock_guard<std::mutex> lk(g_mutex);
-            for (int i = 0; i < NUM_PLATOS; i++) {
-                Plato& p = g_platos[i];
-                if (!p.sonando || p.pausado || !p.decodificador) { p.volActual = 0; continue; }
-                Decodificador* dec = (Decodificador*)p.decodificador;
-                fx::CadenaFx* efectos = (fx::CadenaFx*)p.efectos;
-                UINT32 quedan = libres;
-                float* dest = out;
-                while (quedan > 0) {
-                    if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg && p.posSeg >= p.lazoFinSeg - 0.001) {
-                        dec->IrA(p.lazoInicioSeg);
-                        p.posSeg = p.lazoInicioSeg;
-                    }
-                    UINT32 pedir = quedan > 8192 ? 8192 : quedan;
-                    if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
-                        UINT32 hastaLazo = (UINT32)((p.lazoFinSeg - p.posSeg) * MUESTREO);
-                        if (hastaLazo < pedir) pedir = hastaLazo > 0 ? hastaLazo : 1;
-                    }
-                    UINT32 leidos = efectos ? efectos->Leer(dec, tmp, pedir) : dec->Leer(tmp, pedir);
-                    if (leidos == 0) {
-                        if (p.lazoActivo && p.lazoFinSeg > p.lazoInicioSeg) {
-                            dec->IrA(p.lazoInicioSeg);
-                            p.posSeg = p.lazoInicioSeg;
-                            continue;
-                        }
-                        p.sonando = false;
-                        p.posSeg = p.cueSeg;
-                        p.volActual = 0;
-                        if (g_ev.termino) {
-                            int idx = i;
-                            // El aviso se manda al hilo de la interfaz.
-                            PostMessageW(FindWindowW(L"OLMIX_VENTANA", nullptr),
-                                         WM_APP + 10, (WPARAM)idx, 0);
-                        }
-                        break;
-                    }
-                    for (UINT32 f = 0; f < leidos; f++) {
-                        float v = p.volActual;
-                        dest[f * 2] += tmp[f * 2] * v;
-                        dest[f * 2 + 1] += tmp[f * 2 + 1] * v;
-                        AplicarPasoFundido(p);
-                        p.posSeg += 1.0 / MUESTREO;
-                    }
-                    dest += (size_t)leidos * CANALES;
-                    quedan -= leidos;
-                }
-            }
+            MezclarPlatosEn(out, libres, tmp, false);
             // Sonidos sueltos (campanita, etc.)
             for (auto it = g_sueltos.begin(); it != g_sueltos.end();) {
                 UINT32 leidos = it->dec->Leer(tmp, libres > 8192 ? 8192 : libres);
@@ -408,6 +424,21 @@ double IrAHotCue(int i, int n) {
     return p.hotcues[n];
 }
 
+// C: 1 ahora suena en los audífonos, 2 volvió al máster, 0 no se pudo (sin
+// audífonos aparte o plato vacío).
+int AlternarPreescucha(int i) {
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        Plato& p = g_platos[i];
+        if (!p.cargado) return 0;
+        if (p.preescucha) { p.preescucha = false; return 2; }
+    }
+    if (!AbrirCue()) return 0;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_platos[i].preescucha = true;
+    return 1;
+}
+
 void PonerHotCues(int i, const double cues[8]) {
     std::lock_guard<std::mutex> lk(g_mutex);
     for (int n = 0; n < 8; n++) g_platos[i].hotcues[n] = cues[n];
@@ -419,6 +450,96 @@ bool EnUso() {
     for (int i = 0; i < NUM_PLATOS; i++)
         if (g_platos[i].sonando && !g_platos[i].pausado) return true;
     return false;
+}
+
+static DWORD WINAPI HiloCue(LPVOID) {
+    DWORD indice = 0;
+    HANDLE mm = AvSetMmThreadCharacteristicsW(L"Pro Audio", &indice);
+    float* tmp = new float[8192 * CANALES];
+    while (g_cueVivo) {
+        WaitForSingleObject(g_cueEvento, 500);
+        if (!g_cueVivo) break;
+        UINT32 pad = 0;
+        if (FAILED(g_cueCli->GetCurrentPadding(&pad))) continue;
+        UINT32 libres = g_cueFramesBuffer - pad;
+        if (!libres) continue;
+        BYTE* datos = nullptr;
+        if (FAILED(g_cueRender->GetBuffer(libres, &datos))) continue;
+        float* out = (float*)datos;
+        memset(out, 0, libres * CANALES * sizeof(float));
+        {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            MezclarPlatosEn(out, libres, tmp, true);
+        }
+        for (UINT32 f = 0; f < libres * CANALES; f++) {
+            if (out[f] > 1.f) out[f] = 1.f;
+            if (out[f] < -1.f) out[f] = -1.f;
+        }
+        g_cueRender->ReleaseBuffer(libres, 0);
+    }
+    delete[] tmp;
+    if (mm) AvRevertMmThreadCharacteristics(mm);
+    return 0;
+}
+
+// Abre el segundo dispositivo de salida (el primero que no sea el máster).
+static bool AbrirCue() {
+    if (g_cueCli) return true;
+    if (!g_enum) return false;
+    IMMDeviceCollection* col = nullptr;
+    if (FAILED(g_enum->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &col))) return false;
+    UINT n = 0; col->GetCount(&n);
+    LPWSTR idMaster = nullptr;
+    if (g_dev) g_dev->GetId(&idMaster);
+    IMMDevice* elegido = nullptr;
+    for (UINT k = 0; k < n && !elegido; k++) {
+        IMMDevice* d = nullptr;
+        if (FAILED(col->Item(k, &d)) || !d) continue;
+        LPWSTR id = nullptr;
+        d->GetId(&id);
+        bool esMaster = idMaster && id && wcscmp(id, idMaster) == 0;
+        if (id) CoTaskMemFree(id);
+        if (esMaster) { d->Release(); continue; }
+        elegido = d;
+    }
+    if (idMaster) CoTaskMemFree(idMaster);
+    col->Release();
+    if (!elegido) return false;   // no hay audífonos aparte
+
+    if (FAILED(elegido->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&g_cueCli))) { elegido->Release(); return false; }
+    WAVEFORMATEXTENSIBLE fmt{};
+    fmt.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    fmt.Format.nChannels = CANALES;
+    fmt.Format.nSamplesPerSec = MUESTREO;
+    fmt.Format.wBitsPerSample = 32;
+    fmt.Format.nBlockAlign = CANALES * 4;
+    fmt.Format.nAvgBytesPerSec = MUESTREO * CANALES * 4;
+    fmt.Format.cbSize = 22;
+    fmt.Samples.wValidBitsPerSample = 32;
+    fmt.dwChannelMask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+    fmt.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    HRESULT hr = g_cueCli->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                                      AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
+                                      AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                                      AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                                      600000, 0, (WAVEFORMATEX*)&fmt, nullptr);
+    if (FAILED(hr)) { g_cueCli->Release(); g_cueCli = nullptr; elegido->Release(); return false; }
+    g_cueEvento = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_cueCli->SetEventHandle(g_cueEvento);
+    g_cueCli->GetBufferSize(&g_cueFramesBuffer);
+    if (FAILED(g_cueCli->GetService(__uuidof(IAudioRenderClient), (void**)&g_cueRender))) {
+        g_cueCli->Release(); g_cueCli = nullptr; elegido->Release(); return false;
+    }
+    g_cueDev = elegido;
+    BYTE* datos = nullptr;
+    if (SUCCEEDED(g_cueRender->GetBuffer(g_cueFramesBuffer, &datos))) {
+        memset(datos, 0, g_cueFramesBuffer * CANALES * 4);
+        g_cueRender->ReleaseBuffer(g_cueFramesBuffer, AUDCLNT_BUFFERFLAGS_SILENT);
+    }
+    g_cueCli->Start();
+    g_cueVivo = true;
+    g_cueHilo = CreateThread(nullptr, 0, HiloCue, nullptr, 0, nullptr);
+    return true;
 }
 
 bool Iniciar() {

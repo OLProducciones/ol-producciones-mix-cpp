@@ -604,6 +604,15 @@ static bool AtajoTeclado(const MSG& msg) {
             return true;
         }
         break;
+    case 'C': {
+        if (ctrl || shift) break;
+        int i = PlatoEfectos();
+        int r = audio::AlternarPreescucha(i);
+        if (r == 1) voz::Decir(L"Preescucha: el plato " + std::to_wstring(i + 1) + L" suena en los audífonos, sin salir por el máster ni entrar a la grabación. Otra vez C vuelve al máster.");
+        else if (r == 2) voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" vuelve al máster.");
+        else voz::Decir(L"No se pudo la preescucha: conecta unos audífonos aparte de los altavoces, o carga música en el plato " + std::to_wstring(i + 1) + L".");
+        return true;
+    }
     case 'Z': {
         if (ctrl) break;
         int i = PlatoEfectos();

@@ -33,6 +33,7 @@ struct Plato {
     bool lazoActivo = false;
     // Hot cues (Alt 1..8 salta, Alt Shift 1..8 fija); -1 = sin fijar
     double hotcues[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    bool preescucha = false;     // C: suena en los audífonos, no en el máster
 };
 
 // Eventos que el motor comunica a la interfaz (siempre en el hilo de la interfaz).
@@ -114,5 +115,6 @@ bool LazoDoble(int i);          // Shift punto: el lazo se hace el doble
 bool FijarHotCue(int i, int n); // Alt Shift 1..8: guarda la posición actual; n = 0..7
 double IrAHotCue(int i, int n); // Alt 1..8: salta al hot cue; -1 si no está fijado
 void PonerHotCues(int i, const double cues[8]); // se cargan al abrir la canción
+int AlternarPreescucha(int i);  // C: 1 en audífonos, 2 de vuelta al máster, 0 no se pudo
 
 } // namespace audio
