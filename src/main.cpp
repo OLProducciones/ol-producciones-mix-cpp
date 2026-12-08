@@ -315,8 +315,8 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         actualiza::AvisarAhora();
         return 0;
     case MSG_BPM: {
-        int i = (int)wParam;
-        double b = (int)lParam / 10.0;
+        int i = (int)wp;
+        double b = (int)lp / 10.0;
         audio::PonerBpm(i, b);
         voz::Decir(L"Ritmo del plato " + std::to_wstring(i + 1) + L": " + std::to_wstring(b).substr(0, 5) + L" golpes por minuto, aproximado.");
         return 0;
