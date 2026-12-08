@@ -14,6 +14,8 @@
 static const wchar_t* CLASE = L"OLMIX_VENTANA";
 static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
+static const int ID_GRABAR = 503;
+static HWND g_grabarBtn = nullptr;
 static const UINT MSG_TERMINO = WM_APP + 10;
 
 static HWND g_ventana = nullptr;
@@ -227,6 +229,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más M: mezcla manual hacia el siguiente plato con música",
         L"Control más Shift más M: encender o apagar el automix",
         L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
+        L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
         L"Escape: cerrar esta lista",
@@ -271,6 +274,7 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (id >= ID_PLAY && id < ID_PLAY + 4) { PlayPausa(id - ID_PLAY); return 0; }
         if (id >= ID_FUNDIR && id < ID_FUNDIR + 4) { Fundir(id - ID_FUNDIR); return 0; }
         if (id == ID_PARAR) { audio::PararTodos(); for (int i = 0; i < 4; i++) ActualizarBotonPlay(i); voz::Decir(L"Todos los platos parados."); return 0; }
+        if (id == ID_GRABAR) { AlternarGrabacion(); return 0; }
         if (id == ID_COMANDOS) { MostrarComandos(hwnd); return 0; }
         if (id == ID_ACERCA) { AcercaDe(hwnd); return 0; }
         return 0;
@@ -315,6 +319,30 @@ static HWND CrearControl(const wchar_t* clase, const wchar_t* texto, DWORD estil
     return c;
 }
 
+// Grabación de la mezcla: tecla R. Elige dónde guardar la primera vez.
+static void AlternarGrabacion() {
+    if (audio::Grabando()) {
+        audio::PararGrabacion();
+        if (g_grabarBtn) SetWindowTextW(g_grabarBtn, L"&Grabar la mezcla (R)");
+        voz::Decir(L"Grabación parada y guardada. Pulsa R para grabar otra vez.");
+        return;
+    }
+    wchar_t ruta[MAX_PATH] = L"mezcla-ol-producciones.wav";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_ventana;
+    ofn.lpstrFilter = L"Audio WAV (*.wav)\0*.wav\0";
+    ofn.lpstrFile = ruta;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Elige dónde guardar la grabación de la mezcla";
+    ofn.Flags = OFN_OVERWRITEPROMPT;
+    ofn.lpstrDefExt = L"wav";
+    if (!GetSaveFileNameW(&ofn)) return;
+    if (!audio::IniciarGrabacion(ruta)) { voz::Decir(L"No se pudo empezar la grabación en esa carpeta."); return; }
+    if (g_grabarBtn) SetWindowTextW(g_grabarBtn, L"&Parar la grabación (R)");
+    voz::Decir(L"Grabando la mezcla, solo el audio del programa, sin la voz del lector de pantalla. Pulsa R para parar.");
+}
+
 // Atajos de teclado: se revisan en el bucle de mensajes, antes de que los
 // botones consuman las teclas. Devuelve true si la tecla ya quedó atendida.
 static bool AtajoTeclado(const MSG& msg) {
@@ -326,6 +354,7 @@ static bool AtajoTeclado(const MSG& msg) {
     if (enTexto) return false;
     switch (msg.wParam) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
+    case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
     case 'H': if (!ctrl) { MostrarComandos(g_ventana); return true; } break;
     case 'M':
         if (ctrl && shift) { AlternarAutomix(); return true; }
@@ -360,7 +389,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
 
     g_ventana = CreateWindowExW(0, CLASE, L"Ol Producciones Mix",
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                760, 560, nullptr, nullptr, inst, nullptr);
+                                760, 620, nullptr, nullptr, inst, nullptr);
 
     for (int i = 0; i < 4; i++) {
         int y = 20 + i * 100;
@@ -383,6 +412,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
     }
     int yb = 20 + 4 * 100;
     CrearControl(L"Button", L"Parar todos los platos", BS_PUSHBUTTON | WS_TABSTOP, 20, yb, 220, 36, ID_PARAR);
+    g_grabarBtn = CrearControl(L"Button", L"Grabar la mezcla, tecla R", BS_PUSHBUTTON | WS_TABSTOP, 20, yb + 44, 220, 36, ID_GRABAR);
     CrearControl(L"Button", L"Lista de comandos, tecla H", BS_PUSHBUTTON | WS_TABSTOP, 250, yb, 220, 36, ID_COMANDOS);
     CrearControl(L"Button", L"Acerca de y licencia", BS_PUSHBUTTON | WS_TABSTOP, 480, yb, 220, 36, ID_ACERCA);
 

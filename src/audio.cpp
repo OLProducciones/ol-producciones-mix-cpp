@@ -1,4 +1,5 @@
 #include "audio.h"
+#include <cstdio>
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -105,6 +106,7 @@ public:
     }
 
     void Cerrar() {
+    PararGrabacion();
         if (rd) { rd->Release(); rd = nullptr; }
     }
 };
@@ -113,6 +115,9 @@ static IMMDeviceEnumerator* g_enum = nullptr;
 static IMMDevice* g_dev = nullptr;
 static IAudioClient* g_cli = nullptr;
 static IAudioRenderClient* g_render = nullptr;
+// Grabación de la mezcla
+static FILE* g_grab = nullptr;
+static UINT32 g_grabFrames = 0;
 static HANDLE g_evento = nullptr;
 static HANDLE g_hilo = nullptr;
 static volatile bool g_vivo = false;
@@ -205,12 +210,61 @@ static DWORD WINAPI HiloAudio(LPVOID) {
             if (out[f] > 1.f) out[f] = 1.f;
             if (out[f] < -1.f) out[f] = -1.f;
         }
+        if (g_grab) {
+            short* pcm = new short[libres * CANALES];
+            for (UINT32 f = 0; f < libres * CANALES; f++) {
+                float v = out[f];
+                if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
+                pcm[f] = (short)(v * 32767.f);
+            }
+            fwrite(pcm, 2, libres * CANALES, g_grab);
+            g_grabFrames += libres;
+            delete[] pcm;
+        }
         g_render->ReleaseBuffer(libres, 0);
     }
     delete[] tmp;
     if (mm) AvRevertMmThreadCharacteristics(mm);
     return 0;
 }
+
+static void CabeceraWav(FILE* f, UINT32 frames) {
+    UINT32 datos = frames * CANALES * 2;
+    fseek(f, 0, SEEK_SET);
+    fwrite("RIFF", 1, 4, f);
+    UINT32 riff = 36 + datos; fwrite(&riff, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f);
+    UINT32 tam = 16; fwrite(&tam, 4, 1, f);
+    unsigned short fmt = 1, can = CANALES, bits = 16;
+    UINT32 sr = 48000, byteRate = 48000 * CANALES * 2;
+    unsigned short bloque = CANALES * 2;
+    fwrite(&fmt, 2, 1, f); fwrite(&can, 2, 1, f);
+    fwrite(&sr, 4, 1, f); fwrite(&byteRate, 4, 1, f);
+    fwrite(&bloque, 2, 1, f); fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f);
+    fwrite(&datos, 4, 1, f);
+}
+
+bool IniciarGrabacion(const std::wstring& ruta) {
+    if (g_grab) return false;
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, ruta.c_str(), L"wb") != 0 || !f) return false;
+    CabeceraWav(f, 0);
+    g_grabFrames = 0;
+    g_grab = f;
+    return true;
+}
+
+void PararGrabacion() {
+    FILE* f = g_grab;
+    g_grab = nullptr;
+    if (f) {
+        CabeceraWav(f, g_grabFrames);
+        fclose(f);
+    }
+}
+
+bool Grabando() { return g_grab != nullptr; }
 
 bool Iniciar() {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);

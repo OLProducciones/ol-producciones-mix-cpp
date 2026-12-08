@@ -1,6 +1,6 @@
 // Motor de audio del Mix: WASAPI (modo compartido) + Media Foundation.
 // Mezcla 4 platos en tiempo real con volumen por plato y fundidos cruzados.
-// Todo el audio del programa pasa por aquí; la grabación llega en M3.
+// Todo el audio del programa pasa por aquí; de aquí se alimenta también la grabación.
 #pragma once
 #include <string>
 #include <vector>
@@ -56,5 +56,10 @@ int AvisoPendiente(int i);
 
 void PonerEventos(const Eventos& ev);
 double SegundosRestantes(int i);
+
+// Grabación de la mezcla a WAV 16 bits 48 kHz estéreo (todo el audio del programa).
+bool IniciarGrabacion(const std::wstring& ruta);
+void PararGrabacion();
+bool Grabando();
 
 } // namespace audio
