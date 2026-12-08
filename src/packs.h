@@ -1,6 +1,7 @@
 #pragma once
 // Packs de música libre para mezclar (Creative Commons / dominio público).
 // Mismo origen y misma carpeta que la v1.22: Documentos\Ol Producciones Mix\Packs de música.
+#include <windows.h>
 #include <string>
 #include <vector>
 
