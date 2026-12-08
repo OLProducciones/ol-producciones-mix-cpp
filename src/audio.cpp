@@ -426,6 +426,7 @@ double IrAHotCue(int i, int n) {
 
 // C: 1 ahora suena en los audífonos, 2 volvió al máster, 0 no se pudo (sin
 // audífonos aparte o plato vacío).
+static bool AbrirCue();
 int AlternarPreescucha(int i) {
     {
         std::lock_guard<std::mutex> lk(g_mutex);

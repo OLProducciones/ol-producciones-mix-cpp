@@ -139,6 +139,8 @@ int AutoTest() {
 
 }
 
+namespace compat {
+
 std::wstring BuscarTono(const std::wstring& ruta) {
     auto t = LeerTabla(CarpetaDatos() + L"\\tonos.txt");
     auto it = t.find(ruta);
@@ -182,3 +184,5 @@ void GuardarHotCue(const std::wstring& ruta, int n, double seg) {
     std::ofstream f(CarpetaDatos() + L"\\hotcues.txt", std::ios::trunc | std::ios::binary);
     for (auto& ln : quedan) f << AUtf8(ln) << "\r\n";
 }
+
+} // namespace compat
