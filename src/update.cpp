@@ -9,7 +9,7 @@
 
 namespace actualiza {
 
-const wchar_t* VERSION = L"0.2.0";
+const wchar_t* VERSION = L"0.3.0";
 
 static std::atomic<bool> g_vivo{false};
 static std::thread g_hilo;
