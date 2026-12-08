@@ -16,6 +16,7 @@ static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
 static const int ID_GRABAR = 503;
 static HWND g_grabarBtn = nullptr;
+static void AlternarGrabacion();
 static const UINT MSG_TERMINO = WM_APP + 10;
 
 static HWND g_ventana = nullptr;
