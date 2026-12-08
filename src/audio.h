@@ -51,6 +51,8 @@ std::vector<Plato> InfoTodos();
 
 // Campanita y otros sonidos sueltos (wav por ruta), sin plato.
 void TocarWav(const std::wstring& ruta);
+int TocarPad(const std::wstring& ruta, bool lazo);
+void PararPad(int id);
 
 // Avisos de tiempo restante: 0 = nada, 1 = 5 min, 2 = 1 min, 3 = 30 s, 4 = 10 s.
 int AvisoPendiente(int i);

@@ -243,6 +243,8 @@ static void MostrarComandos(HWND padre) {
         L"Control más Shift más M: encender o apagar el automix",
         L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
         L"Al cargar una canción, el Mix calcula su ritmo (BPM) solo y te lo dice",
+        L"Teclas 1 a 9 y 0: pads de la página actual; página 1 ritmos que se apagan con la misma tecla, página 2 efectos",
+        L"Control más K: cambiar la página de pads",
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
@@ -345,6 +347,47 @@ static HWND CrearControl(const wchar_t* clase, const wchar_t* texto, DWORD estil
     return c;
 }
 
+// Pads de ritmo y efectos: teclas 1 a 9 y 0, Control K cambia de página.
+// Página 1: ritmos que suenan encima y se apagan con la misma tecla. Página 2: efectos de una vez.
+static const wchar_t* PADS_RITMO[10][2] = {
+    {L"tambores", L"tambores"}, {L"guiro", L"güiro de merengue"}, {L"merengue-bombo", L"merengue con bombo"},
+    {L"cumbia", L"cumbia"}, {L"bachata", L"bachata"}, {L"salsa", L"salsa"}, {L"regueton", L"reguetón"},
+    {L"electronica", L"electrónica"}, {L"congas", L"congas"}, {L"house", L"house"}
+};
+static const wchar_t* PADS_FX[10][2] = {
+    {L"sirena", L"sirena de discoteca"}, {L"aplausos", L"aplausos"}, {L"risa", L"risa del público"},
+    {L"corneta", L"corneta"}, {L"bajo", L"bajo"}, {L"campana", L"campana"}, {L"flanger", L"flanger"},
+    {L"laser", L"láser"}, {L"silbato", L"silbato"}, {L"trompeta", L"trompeta"}
+};
+static int g_paginaPads = 1;        // 1 ritmos, 2 efectos
+static int g_padActivo[10] = {0};   // id del pad sonando en cada tecla (0 = apagado)
+
+static std::wstring RutaRuntime(const std::wstring& sub, const std::wstring& nombre) {
+    wchar_t mod[MAX_PATH];
+    GetModuleFileNameW(nullptr, mod, MAX_PATH);
+    std::wstring base = mod;
+    size_t pos = base.find_last_of(L"\\/");
+    if (pos != std::wstring::npos) base = base.substr(0, pos + 1);
+    return base + sub + L"\\" + nombre + L".wav";
+}
+
+static void TeclaPad(int slot) {
+    const wchar_t* (*tabla)[2] = g_paginaPads == 1 ? PADS_RITMO : PADS_FX;
+    bool esRitmo = g_paginaPads == 1;
+    if (g_padActivo[slot] != 0) {
+        audio::PararPad(g_padActivo[slot]);
+        g_padActivo[slot] = 0;
+        voz::Decir(std::wstring(L"Pad apagado: ") + tabla[slot][1] + L".");
+        return;
+    }
+    std::wstring ruta = RutaRuntime(esRitmo ? L"Pads" : L"Efectos", L"ritmo-" + std::wstring(tabla[slot][0]));
+    if (!esRitmo) ruta = RutaRuntime(L"Efectos", tabla[slot][0]);
+    int id = audio::TocarPad(ruta, esRitmo);
+    if (id == 0) { voz::Decir(L"No encontré el sonido de ese pad junto al programa."); return; }
+    g_padActivo[slot] = id;
+    voz::Decir(std::wstring(esRitmo ? L"Ritmo sonando: " : L"Efecto: ") + tabla[slot][1] + (esRitmo ? L". Otra vez la misma tecla para apagarlo." : L"."));
+}
+
 // Micrófono en vivo: tecla I. Sale por el máster y entra a la grabación.
 static void AlternarMic() {
     if (audio::MicPrendido()) {
@@ -399,8 +442,16 @@ static bool AtajoTeclado(const MSG& msg) {
         if (ctrl && shift) { AlternarAutomix(); return true; }
         if (ctrl) { MezclaManual(); return true; }
         break;
-    case '1': case '2': case '3': case '4':
-        if (ctrl && shift) { PlayPausa((int)msg.wParam - '1'); return true; }
+    case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': case '0':
+        if (ctrl && shift && msg.wParam >= '1' && msg.wParam <= '4') { PlayPausa((int)msg.wParam - '1'); return true; }
+        if (!ctrl && !shift) { TeclaPad(msg.wParam == '0' ? 9 : (int)msg.wParam - '1'); return true; }
+        break;
+    case 'K':
+        if (ctrl) {
+            g_paginaPads = g_paginaPads == 1 ? 2 : 1;
+            voz::Decir(g_paginaPads == 1 ? L"Página de pads 1: ritmos." : L"Página de pads 2: efectos.");
+            return true;
+        }
         break;
     case VK_F1:
         if (ctrl) {

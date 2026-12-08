@@ -143,7 +143,7 @@ static std::mutex g_mutex;
 static Plato g_platos[NUM_PLATOS];
 static Eventos g_ev;
 
-struct Suelto { Decodificador* dec; float vol; };
+struct Suelto { Decodificador* dec; float vol; int id; bool lazo; };
 static std::vector<Suelto> g_sueltos;
 
 static void AplicarPasoFundido(Plato& p) {
@@ -216,6 +216,7 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                     out[f * 2] += tmp[f * 2] * it->vol;
                     out[f * 2 + 1] += tmp[f * 2 + 1] * it->vol;
                 }
+                if (it->lazo && it->dec->fin) { it->dec->IrA(0); it->dec->fin = false; leidos = 1; }
                 if (leidos == 0 || it->dec->fin) { delete it->dec; it = g_sueltos.erase(it); }
                 else ++it;
             }
@@ -606,12 +607,33 @@ std::vector<Plato> InfoTodos() {
     return v;
 }
 
+static int g_sigPadId = 1;
+
+// Pads: suelta un wav con id; con lazo=true repite hasta PararPad. Devuelve el id (0 si falla).
+int TocarPad(const std::wstring& ruta, bool lazo) {
+    if (!g_mfOk) return 0;
+    Decodificador* dec = new Decodificador();
+    std::wstring err;
+    if (!dec->Abrir(ruta, err)) { delete dec; return 0; }
+    std::lock_guard<std::mutex> lk(g_mutex);
+    int id = g_sigPadId++;
+    g_sueltos.push_back({ dec, 0.9f, id, lazo });
+    return id;
+}
+
+void PararPad(int id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    for (auto it = g_sueltos.begin(); it != g_sueltos.end(); ++it) {
+        if (it->id == id) { delete it->dec; g_sueltos.erase(it); return; }
+    }
+}
+
 void TocarWav(const std::wstring& ruta) {
     Decodificador* dec = new Decodificador();
     std::wstring err;
     if (!dec->Abrir(ruta, err)) { delete dec; return; }
     std::lock_guard<std::mutex> lk(g_mutex);
-    g_sueltos.push_back({ dec, 0.9f });
+    g_sueltos.push_back({ dec, 0.9f, 0, false });
 }
 
 // Devuelve 0 si no hay aviso nuevo, o 1 (5 min), 2 (1 min), 3 (30 s), 4 (10 s).
