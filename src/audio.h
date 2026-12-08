@@ -62,6 +62,8 @@ bool PrenderMic();
 void ApagarMic();
 bool MicPrendido();
 void PonerVolumenMic(int v);   // 0..100
+void AlternarEcoMic();
+bool EcoMicPrendido();
 
 // Grabación de la mezcla a WAV 16 bits 48 kHz estéreo (todo el audio del programa).
 bool IniciarGrabacion(const std::wstring& ruta);

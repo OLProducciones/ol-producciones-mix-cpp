@@ -122,6 +122,12 @@ static IAudioCaptureClient* g_micCap = nullptr;
 static volatile bool g_micOn = false;
 static float g_micVol = 1.0f;
 static UINT32 g_micCan = 2;
+// Eco del micrófono: línea de retardo propia con realimentación
+static bool g_micEco = false;
+static float* g_ecoBuf = nullptr;
+static UINT32 g_ecoPos = 0;
+static const UINT32 ECO_FRAMES = 48000 * 35 / 100;  // 0.35 s
+static const float ECO_VOL = 0.4f, ECO_REAL = 0.35f;
 // Grabación de la mezcla
 static FILE* g_grab = nullptr;
 static UINT32 g_grabFrames = 0;
@@ -223,6 +229,14 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                 if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && mb) {
                     for (UINT32 f = 0; f < hasta; f++) {
                         float m = (g_micCan >= 2) ? (mf[f * g_micCan] + mf[f * g_micCan + 1]) * 0.5f : mf[f * g_micCan];
+                        if (g_micEco) {
+                            if (!g_ecoBuf) { g_ecoBuf = new float[ECO_FRAMES](); g_ecoPos = 0; }
+                            float eco = g_ecoBuf[g_ecoPos];
+                            float entrada = m + eco * ECO_REAL;
+                            g_ecoBuf[g_ecoPos] = entrada;
+                            g_ecoPos = (g_ecoPos + 1) % ECO_FRAMES;
+                            m += eco * ECO_VOL;
+                        }
                         out[f * 2] += m * g_micVol;
                         out[f * 2 + 1] += m * g_micVol;
                     }
@@ -290,6 +304,11 @@ void ApagarMic() {
 }
 
 bool MicPrendido() { return g_micOn; }
+void AlternarEcoMic() {
+    g_micEco = !g_micEco;
+    if (!g_micEco && g_ecoBuf) { memset(g_ecoBuf, 0, ECO_FRAMES * sizeof(float)); g_ecoPos = 0; }
+}
+bool EcoMicPrendido() { return g_micEco; }
 void PonerVolumenMic(int v) { if (v < 0) v = 0; if (v > 100) v = 100; g_micVol = v / 100.0f; }
 
 static void CabeceraWav(FILE* f, UINT32 frames) {

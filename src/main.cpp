@@ -234,6 +234,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más Shift más M: encender o apagar el automix",
         L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
+        L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
@@ -384,7 +385,13 @@ static bool AtajoTeclado(const MSG& msg) {
     case '1': case '2': case '3': case '4':
         if (ctrl && shift) { PlayPausa((int)msg.wParam - '1'); return true; }
         break;
-    case VK_F1: Fundir(0); return true;
+    case VK_F1:
+        if (ctrl) {
+            audio::AlternarEcoMic();
+            voz::Decir(audio::EcoMicPrendido() ? L"Eco del micrófono encendido. Tu voz rebota suave, como en la radio." : L"Eco del micrófono apagado.");
+            return true;
+        }
+        Fundir(0); return true;
     case VK_F2: Fundir(1); return true;
     case VK_F3: Fundir(2); return true;
     case VK_F4: Fundir(3); return true;
