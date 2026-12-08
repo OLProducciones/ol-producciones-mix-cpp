@@ -233,6 +233,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más M: mezcla manual hacia el siguiente plato con música",
         L"Control más Shift más M: encender o apagar el automix",
         L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
+        L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
@@ -326,6 +327,18 @@ static HWND CrearControl(const wchar_t* clase, const wchar_t* texto, DWORD estil
     return c;
 }
 
+// Micrófono en vivo: tecla I. Sale por el máster y entra a la grabación.
+static void AlternarMic() {
+    if (audio::MicPrendido()) {
+        audio::ApagarMic();
+        voz::Decir(L"Micrófono apagado.");
+    } else if (audio::PrenderMic()) {
+        voz::Decir(L"Micrófono encendido. Habla fuerte y claro; tu voz sale por los altavoces y entra a la grabación.");
+    } else {
+        voz::Decir(L"No se pudo prender el micrófono. Revisa que Windows tenga permitido el micrófono para este programa.");
+    }
+}
+
 // Grabación de la mezcla: tecla R. Elige dónde guardar la primera vez.
 static void AlternarGrabacion() {
     if (audio::Grabando()) {
@@ -362,6 +375,7 @@ static bool AtajoTeclado(const MSG& msg) {
     switch (msg.wParam) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
     case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
+    case 'I': if (!ctrl) { AlternarMic(); return true; } break;
     case 'H': if (!ctrl) { MostrarComandos(g_ventana); return true; } break;
     case 'M':
         if (ctrl && shift) { AlternarAutomix(); return true; }

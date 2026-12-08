@@ -57,6 +57,12 @@ int AvisoPendiente(int i);
 void PonerEventos(const Eventos& ev);
 double SegundosRestantes(int i);
 
+// Micrófono en vivo: sale por el máster y entra a la grabación.
+bool PrenderMic();
+void ApagarMic();
+bool MicPrendido();
+void PonerVolumenMic(int v);   // 0..100
+
 // Grabación de la mezcla a WAV 16 bits 48 kHz estéreo (todo el audio del programa).
 bool IniciarGrabacion(const std::wstring& ruta);
 void PararGrabacion();

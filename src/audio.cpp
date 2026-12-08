@@ -106,6 +106,7 @@ public:
     }
 
     void Cerrar() {
+    ApagarMic();
     PararGrabacion();
         if (rd) { rd->Release(); rd = nullptr; }
     }
@@ -115,6 +116,12 @@ static IMMDeviceEnumerator* g_enum = nullptr;
 static IMMDevice* g_dev = nullptr;
 static IAudioClient* g_cli = nullptr;
 static IAudioRenderClient* g_render = nullptr;
+// Micrófono en vivo
+static IAudioClient* g_micCli = nullptr;
+static IAudioCaptureClient* g_micCap = nullptr;
+static volatile bool g_micOn = false;
+static float g_micVol = 1.0f;
+static UINT32 g_micCan = 2;
 // Grabación de la mezcla
 static FILE* g_grab = nullptr;
 static UINT32 g_grabFrames = 0;
@@ -205,6 +212,24 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                 else ++it;
             }
         }
+        // Micrófono en vivo
+        if (g_micOn && g_micCap) {
+            UINT32 paq = 0;
+            while (SUCCEEDED(g_micCap->GetNextPacketSize(&paq)) && paq > 0) {
+                BYTE* mb = nullptr; UINT32 frames = 0; DWORD flags = 0;
+                if (FAILED(g_micCap->GetBuffer(&mb, &frames, &flags, nullptr, nullptr))) break;
+                float* mf = (float*)mb;
+                UINT32 hasta = frames < libres ? frames : libres;
+                if (!(flags & AUDCLNT_BUFFERFLAGS_SILENT) && mb) {
+                    for (UINT32 f = 0; f < hasta; f++) {
+                        float m = (g_micCan >= 2) ? (mf[f * g_micCan] + mf[f * g_micCan + 1]) * 0.5f : mf[f * g_micCan];
+                        out[f * 2] += m * g_micVol;
+                        out[f * 2 + 1] += m * g_micVol;
+                    }
+                }
+                g_micCap->ReleaseBuffer(frames);
+            }
+        }
         // Saturación suave.
         for (UINT32 f = 0; f < libres * CANALES; f++) {
             if (out[f] > 1.f) out[f] = 1.f;
@@ -227,6 +252,45 @@ static DWORD WINAPI HiloAudio(LPVOID) {
     if (mm) AvRevertMmThreadCharacteristics(mm);
     return 0;
 }
+
+bool PrenderMic() {
+    if (g_micOn) return true;
+    if (!g_enum) return false;
+    IMMDevice* dev = nullptr;
+    if (FAILED(g_enum->GetDefaultAudioEndpoint(eCapture, eConsole, &dev))) return false;
+    IAudioClient* cli = nullptr;
+    WAVEFORMATEX* mez = nullptr;
+    IAudioCaptureClient* cap = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&cli))) {
+        if (SUCCEEDED(cli->GetMixFormat(&mez)) && mez && mez->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
+            if (SUCCEEDED(cli->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 200000, 0, mez, nullptr))) {
+                if (SUCCEEDED(cli->GetService(__uuidof(IAudioCaptureClient), (void**)&cap))) {
+                    g_micCan = mez->nChannels;
+                    if (SUCCEEDED(cli->Start())) ok = true;
+                }
+            }
+        }
+    }
+    if (ok) {
+        g_micCli = cli; g_micCap = cap; g_micOn = true;
+    } else {
+        if (cap) cap->Release();
+        if (cli) cli->Release();
+    }
+    if (mez) CoTaskMemFree(mez);
+    dev->Release();
+    return ok;
+}
+
+void ApagarMic() {
+    g_micOn = false;
+    if (g_micCli) { g_micCli->Stop(); g_micCli->Release(); g_micCli = nullptr; }
+    if (g_micCap) { g_micCap->Release(); g_micCap = nullptr; }
+}
+
+bool MicPrendido() { return g_micOn; }
+void PonerVolumenMic(int v) { if (v < 0) v = 0; if (v > 100) v = 100; g_micVol = v / 100.0f; }
 
 static void CabeceraWav(FILE* f, UINT32 frames) {
     UINT32 datos = frames * CANALES * 2;
