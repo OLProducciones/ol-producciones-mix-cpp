@@ -6,9 +6,10 @@ add_executable(olmix WIN32
     src/main.cpp
     src/audio.cpp
     src/voice.cpp
+    src/update.cpp
 )
 target_link_libraries(olmix PRIVATE
-    ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid
+    ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid wininet
 )
 target_compile_definitions(olmix PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)

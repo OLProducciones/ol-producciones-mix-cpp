@@ -8,10 +8,12 @@
 #include <vector>
 #include "audio.h"
 #include "voice.h"
+#include "update.h"
 
 #pragma comment(lib, "comctl32")
 
 static const wchar_t* CLASE = L"OLMIX_VENTANA";
+static const UINT MSG_ACTUALIZA = WM_APP + 7;
 static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
 static const int ID_GRABAR = 503;
@@ -296,6 +298,9 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (wp == 1) AvisosDeTiempo();
         return 0;
     }
+    case MSG_ACTUALIZA:
+        actualiza::AvisarAhora();
+        return 0;
     case MSG_TERMINO: {
         int i = (int)wp;
         ActualizarBotonPlay(i);
@@ -418,6 +423,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
     CrearControl(L"Button", L"Acerca de y licencia", BS_PUSHBUTTON | WS_TABSTOP, 480, yb, 220, 36, ID_ACERCA);
 
     if (!voz::Iniciar()) { /* sigue sin voz; la interfaz queda usable con NVDA */ }
+    actualiza::EnlazarVentana(g_ventana, MSG_ACTUALIZA);
+    actualiza::Iniciar([](const std::wstring& texto, const std::wstring& url) {
+        voz::Decir(texto);
+        std::wstring cuerpo = texto + L"\n\n¿Quieres abrir la página de descarga ahora?";
+        if (MessageBoxW(g_ventana, cuerpo.c_str(), L"Actualización de Ol Producciones Mix", MB_YESNO | MB_ICONINFORMATION) == IDYES && !url.empty())
+            ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    });
     if (!audio::Iniciar()) {
         MessageBoxW(g_ventana, L"No se pudo iniciar el audio de Windows.", L"Ol Producciones Mix", MB_ICONERROR);
     }
@@ -439,6 +451,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
 
     KillTimer(g_ventana, 1);
     audio::Cerrar();
+    actualiza::Cerrar();
     voz::Cerrar();
     DeleteObject(g_fuente);
     return 0;
