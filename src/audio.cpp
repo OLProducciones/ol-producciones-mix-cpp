@@ -316,6 +316,14 @@ void PararGrabacion() {
 
 bool Grabando() { return g_grab != nullptr; }
 
+bool EnUso() {
+    if (g_grab) return true;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    for (int i = 0; i < NUM_PLATOS; i++)
+        if (g_platos[i].sonando && !g_platos[i].pausado) return true;
+    return false;
+}
+
 bool Iniciar() {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return false;

@@ -1,8 +1,11 @@
 // Auto-actualización del Mix C++ con WinINet. Sin dependencias externas.
 #include "update.h"
+#include "audio.h"
 #include <windows.h>
 #include <cstdio>
 #include <wininet.h>
+#include <bcrypt.h>
+#include <vector>
 #include <thread>
 #include <atomic>
 
@@ -48,33 +51,34 @@ static std::string Descargar(const wchar_t* url) {
 
 static std::function<void(const std::wstring&, const std::wstring&)> g_avisar;
 static std::atomic<bool> g_aplicando{false};
+static std::wstring g_sha;
+
+static std::string CampoJson(const std::string& json, const char* nombre) {
+    std::string clave = std::string("\"") + nombre + "\"";
+    size_t pos = json.find(clave);
+    if (pos == std::string::npos) return "";
+    pos = json.find('"', pos + clave.size());
+    if (pos == std::string::npos) return "";
+    size_t fin = json.find('"', pos + 1);
+    if (fin == std::string::npos) return "";
+    return json.substr(pos + 1, fin - pos - 1);
+}
 
 static void Revisar() {
-    std::string json = Descargar(L"https://api.github.com/repos/OLProducciones/ol-producciones-mix-cpp/releases?per_page=1");
-    if (json.empty()) return; // sin internet o sin releases; se intenta en la próxima vuelta
-    size_t pos = json.find("\"tag_name\"");
-    if (pos == std::string::npos) return;
-    pos = json.find('"', pos + 10);
-    if (pos == std::string::npos) return;
-    size_t fin = json.find('"', pos + 1);
-    if (fin == std::string::npos) return;
-    std::string tag = json.substr(pos + 1, fin - pos - 1);
+    // No actualizar si el Mix está en uso (sonando o grabando): se intenta en la próxima vuelta.
+    if (audio::EnUso()) return;
+    // Consulta ligera: un archivo JSON crudo del repositorio, sin gastar el límite de la API de GitHub.
+    std::string json = Descargar(L"https://raw.githubusercontent.com/OLProducciones/ol-producciones-mix-cpp/main/version-cpp.json");
+    if (json.empty()) return; // sin internet; se intenta en la próxima vuelta
+    std::string tag = CampoJson(json, "version");
+    std::string url = CampoJson(json, "url");
+    std::string sha = CampoJson(json, "sha256");
+    if (tag.empty() || url.empty()) return;
     std::wstring tagW(tag.begin(), tag.end());
-    if (!tagW.empty() && tagW[0] == L'v') tagW = tagW.substr(1);
     if (!MasNueva(VERSION, tagW)) return;
-    // URL del primer asset (el instalador)
-    std::wstring url;
-    size_t pa = json.find("\"browser_download_url\"");
-    if (pa != std::string::npos) {
-        pa = json.find('"', pa + 22);
-        size_t f2 = json.find('"', pa + 1);
-        if (pa != std::string::npos && f2 != std::string::npos) {
-            std::string u = json.substr(pa + 1, f2 - pa - 1);
-            url.assign(u.begin(), u.end());
-        }
-    }
     g_texto = L"Hay una versión nueva del Mix, la " + tagW + L". La versión que tienes es la " + VERSION + L".";
-    g_url = url;
+    g_url.assign(url.begin(), url.end());
+    g_sha.assign(sha.begin(), sha.end());
     if (g_avisoHwnd && g_msg) PostMessageW(g_avisoHwnd, g_msg, 0, 0);
 }
 
@@ -82,8 +86,8 @@ void Iniciar(std::function<void(const std::wstring&, const std::wstring&)> avisa
     g_avisar = avisar;
     g_vivo = true;
     g_hilo = std::thread([] {
-        // Primera revisión al minuto de arrancar, y luego cada 90 minutos, aunque la ventana esté quieta.
-        for (int espera = 60; g_vivo; espera = 90 * 60) {
+        // Primera revisión al minuto de arrancar, y luego cada 5 minutos (regla del jefe).
+        for (int espera = 60; g_vivo; espera = 5 * 60) {
             for (int i = 0; i < espera && g_vivo; i++) Sleep(1000);
             if (!g_vivo) break;
             Revisar();
@@ -112,6 +116,31 @@ static bool DescargarArchivo(const wchar_t* url, const std::wstring& destino) {
     return ok;
 }
 
+// sha256 de un archivo con BCrypt (viene con Windows).
+static bool Sha256Archivo(const std::wstring& ruta, std::wstring& hex) {
+    BCRYPT_ALG_HANDLE alg = nullptr; BCRYPT_HASH_HANDLE h = nullptr; bool ok = false;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0) return false;
+    DWORD tamObj = 0, tamDatos = 0;
+    BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH, (PUCHAR)&tamObj, sizeof(tamObj), &tamDatos, 0);
+    std::vector<UCHAR> obj(tamObj); std::vector<UCHAR> res(32);
+    FILE* f = _wfopen(ruta.c_str(), L"rb");
+    if (f && BCryptCreateHash(alg, &h, obj.data(), tamObj, nullptr, 0, 0) == 0) {
+        char buf[65536]; size_t n;
+        ok = true;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+            if (BCryptHashData(h, (PUCHAR)buf, (ULONG)n, 0) != 0) { ok = false; break; }
+        if (ok && BCryptFinishHash(h, res.data(), 32, 0) == 0) {
+            wchar_t* p = new wchar_t[65];
+            for (int i = 0; i < 32; i++) swprintf(p + i * 2, 3, L"%02x", res[i]);
+            p[64] = 0; hex = p; delete[] p;
+        } else ok = false;
+        BCryptDestroyHash(h);
+    }
+    if (f) fclose(f);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    return ok;
+}
+
 static void Hablar(const std::wstring& t) {
     if (g_avisar) g_avisar(t, L"");
 }
@@ -134,6 +163,14 @@ void AplicarAhora() {
             Hablar(L"No se pudo descargar la versión nueva. Se intentará de nuevo en la próxima revisión.");
             g_aplicando = false;
             return;
+        }
+        if (!g_sha.empty()) {
+            std::wstring real;
+            if (!Sha256Archivo(zip, real) || _wcsicmp(real.c_str(), g_sha.c_str()) != 0) {
+                Hablar(L"La descarga no pasó la verificación de seguridad. No se cambió nada; se intentará en la próxima revisión.");
+                g_aplicando = false;
+                return;
+            }
         }
         Hablar(L"Descarga lista. Preparando la actualización.");
         // Descomprime con PowerShell (viene con Windows).

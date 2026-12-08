@@ -95,5 +95,6 @@ bool EstadoEcoMusica();
 bool IniciarGrabacion(const std::wstring& ruta);
 void PararGrabacion();
 bool Grabando();
+bool EnUso();   // true si algún plato suena o se está grabando (no actualizar entonces)
 
 } // namespace audio

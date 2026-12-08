@@ -1,5 +1,6 @@
-// Auto-actualización del Mix C++: revisa GitHub cada 90 minutos, aunque nadie toque nada.
-// Compara la versión instalada con la última release pública del repo.
+// Auto-actualización del Mix C++: revisa cada 5 minutos (regla del jefe) con una consulta
+// ligera (un JSON crudo del repo, sin gastar el límite de la API de GitHub).
+// Nunca actualiza mientras el Mix está sonando o grabando.
 #pragma once
 #include <string>
 #include <functional>
@@ -9,7 +10,7 @@ namespace actualiza {
 // La versión de este programa compilado.
 extern const wchar_t* VERSION;
 
-// empieza el reloj de 90 minutos; avisar(texto, url) se llama en el hilo de la
+// empieza el reloj de 5 minutos; avisar(texto, url) se llama en el hilo de la
 // interfaz cuando hay una versión más nueva (url vacía = no hay releases aún).
 void Iniciar(std::function<void(const std::wstring& texto, const std::wstring& url)> avisar);
 void Cerrar();

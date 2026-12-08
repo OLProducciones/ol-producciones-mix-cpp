@@ -13,7 +13,7 @@ add_executable(olmix WIN32
     src/biblioteca.cpp
 )
 target_link_libraries(olmix PRIVATE
-    ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid wininet
+    ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid wininet bcrypt
 )
 target_compile_definitions(olmix PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 if(MSVC)
