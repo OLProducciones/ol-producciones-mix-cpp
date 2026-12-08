@@ -1,5 +1,7 @@
 #include "audio.h"
 #include <cstdio>
+#include <cmath>
+#include <vector>
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -265,6 +267,56 @@ static DWORD WINAPI HiloAudio(LPVOID) {
     delete[] tmp;
     if (mm) AvRevertMmThreadCharacteristics(mm);
     return 0;
+}
+
+// Estimación de BPM propia: envolvente de energía y autocorrelación (60-180 BPM).
+double EstimarBpm(const std::wstring& ruta) {
+    Decodificador dec;
+    std::wstring err;
+    if (!dec.Abrir(ruta, err)) return 0;
+    // Envolvente: energía por bloques de 512 frames (~10.7 ms), hasta 60 s.
+    const UINT32 BLOQ = 512;
+    std::vector<float> env;
+    float* buf = new float[BLOQ * CANALES];
+    double dur = dec.Duracion();
+    double limite = dur > 90 ? 60 : dur;  // salta intros raras: analiza desde el segundo 15 si es larga
+    if (dur > 90) dec.IrA(15);
+    while ((double)env.size() * BLOQ / MUESTREO < limite) {
+        UINT32 n = dec.Leer(buf, BLOQ);
+        if (n == 0) break;
+        double e = 0;
+        for (UINT32 i = 0; i < n * CANALES; i++) e += buf[i] * buf[i];
+        env.push_back((float)std::sqrt(e / (n * CANALES)));
+    }
+    delete[] buf;
+    size_t m = env.size();
+    if (m < 400) return 0;
+    // Novedad: subida de energía respecto al bloque anterior (solo lo positivo)
+    std::vector<float> nov(m, 0.f);
+    for (size_t i = 1; i < m; i++) { float d = env[i] - env[i-1]; nov[i] = d > 0 ? d : 0; }
+    double media = 0; for (float v : nov) media += v; media /= m;
+    // Autocorrelación: lag en bloques. BPM = 60*MUESTREO/(BLOQ*lag). 60 BPM -> lag 93.75, 180 -> 31.25
+    double mejor = 0; int mejorLag = 0;
+    for (int lag = 28; lag <= 100; lag++) {
+        double corr = 0; int cnt = 0;
+        for (size_t i = lag; i < m; i++) { corr += (nov[i] - media) * (nov[i - lag] - media); cnt++; }
+        if (cnt > 0) corr /= cnt;
+        // Preferencia suave por la zona de baile (90-140 BPM)
+        double bpm = 60.0 * MUESTREO / (BLOQ * lag);
+        double peso = 1.0 - 0.002 * (bpm - 120) * (bpm - 120) / 10.0;
+        corr *= peso > 0.5 ? peso : 0.5;
+        if (corr > mejor) { mejor = corr; mejorLag = lag; }
+    }
+    if (mejorLag == 0 || mejor <= 0) return 0;
+    double bpm = 60.0 * MUESTREO / (BLOQ * mejorLag);
+    if (bpm < 60) bpm *= 2; else if (bpm > 180) bpm /= 2;
+    return std::floor(bpm * 10 + 0.5) / 10;
+}
+
+void PonerBpm(int i, double bpm) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_platos[i].bpm = bpm;
 }
 
 bool PrenderMic() {

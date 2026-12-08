@@ -10,6 +10,7 @@
 namespace audio {
 
 struct Plato {
+    double bpm = 0;            // ritmo estimado de la canción cargada
     bool cargado = false;
     bool sonando = false;
     std::wstring archivo;        // ruta completa
@@ -56,6 +57,10 @@ int AvisoPendiente(int i);
 
 void PonerEventos(const Eventos& ev);
 double SegundosRestantes(int i);
+
+// Estima los BPM de un archivo (60-180). Lenta: llamar en un hilo aparte. 0 si no se puede.
+double EstimarBpm(const std::wstring& ruta);
+void PonerBpm(int i, double bpm);
 
 // Micrófono en vivo: sale por el máster y entra a la grabación.
 bool PrenderMic();

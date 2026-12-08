@@ -7,6 +7,7 @@
 #include <shellapi.h>
 #include <string>
 #include <vector>
+#include <thread>
 #include "audio.h"
 #include "voice.h"
 #include "update.h"
@@ -15,6 +16,7 @@
 
 static const wchar_t* CLASE = L"OLMIX_VENTANA";
 static const UINT MSG_ACTUALIZA = WM_APP + 7;
+static const UINT MSG_BPM = WM_APP + 8;
 static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
 static const int ID_GRABAR = 503;
@@ -112,6 +114,13 @@ static void CargarEnPlato(int i) {
         return;
     }
     RecordarCarpeta(archivo);
+    {
+        std::wstring ruta = archivo;
+        std::thread([i, ruta] {
+            double b = audio::EstimarBpm(ruta);
+            if (b > 0 && g_ventana) PostMessageW(g_ventana, MSG_BPM, (WPARAM)i, (LPARAM)(int)(b * 10));
+        }).detach();
+    }
     audio::Plato p = audio::Info(i);
     SetWindowTextW(g_nombreTxt[i], (L"Plato " + std::to_wstring(i + 1) + L": " + p.nombre).c_str());
     ActualizarBotonPlay(i);
@@ -233,6 +242,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más M: mezcla manual hacia el siguiente plato con música",
         L"Control más Shift más M: encender o apagar el automix",
         L"Avisos hablados del tiempo: avisa con campanita cuando quedan 5 minutos, 1 minuto, 30 segundos y 10 segundos",
+        L"Al cargar una canción, el Mix calcula su ritmo (BPM) solo y te lo dice",
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
@@ -304,6 +314,13 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case MSG_ACTUALIZA:
         actualiza::AvisarAhora();
         return 0;
+    case MSG_BPM: {
+        int i = (int)wParam;
+        double b = (int)lParam / 10.0;
+        audio::PonerBpm(i, b);
+        voz::Decir(L"Ritmo del plato " + std::to_wstring(i + 1) + L": " + std::to_wstring(b).substr(0, 5) + L" golpes por minuto, aproximado.");
+        return 0;
+    }
     case MSG_TERMINO: {
         int i = (int)wp;
         ActualizarBotonPlay(i);
