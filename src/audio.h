@@ -21,6 +21,7 @@ struct Plato {
     int volumen = 80;            // 0..100 (lo que pone el deslizante)
     // estado interno
     void* decodificador = nullptr;   // Decodificador* (opaco)
+    void* efectos = nullptr;         // fx::CadenaFx* (opaco)
     float volActual = 0.f;           // volumen aplicado ahora (para fundidos)
     float volObjetivo = 0.f;
     float volPaso = 0.f;             // cambio por frame de audio durante fundido
@@ -71,6 +72,24 @@ bool MicPrendido();
 void PonerVolumenMic(int v);   // 0..100
 void AlternarEcoMic();
 bool EcoMicPrendido();
+
+// Efectos y tempo por plato (M3): mismas teclas que el Mix de siempre.
+void PonerFlanger(int i, bool a);   // V
+bool EstadoFlanger(int i);
+void PonerReverb(int i, bool a);    // B
+bool EstadoReverb(int i);
+int CiclarVoz(int i);               // U: 0 completa, 1 sin voz, 2 solo voz
+int ModoVoz(int i);
+void PonerEqDb(int i, int banda, int db);  // banda 0 graves, 1 medios, 2 agudos; -12..12
+int LeerEqDb(int i, int banda);
+double AjustarTempo(int i, double deltaPct);  // Retroceso baja, Shift Retroceso sube (0.8..1.25)
+void TempoNormal(int i);
+double LeerTempo(int i);
+void PonerKeylock(int i, bool k);   // K: tempo sin cambiar el tono
+bool EstadoKeylock(int i);
+void PonerFreno(int i, bool f);     // mantener N
+void AlternarEcoMusica();           // Shift 2: eco claro de las canciones
+bool EstadoEcoMusica();
 
 // Grabación de la mezcla a WAV 16 bits 48 kHz estéreo (todo el audio del programa).
 bool IniciarGrabacion(const std::wstring& ruta);

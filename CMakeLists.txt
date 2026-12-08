@@ -9,6 +9,7 @@ add_executable(olmix WIN32
     src/update.cpp
     src/compat.cpp
     src/packs.cpp
+    src/fx.cpp
 )
 target_link_libraries(olmix PRIVATE
     ole32 oleaut32 uuid mfplat mfreadwrite mf avrt comctl32 sapi propsys shell32 mfuuid wininet

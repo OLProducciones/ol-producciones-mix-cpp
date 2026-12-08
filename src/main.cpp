@@ -22,12 +22,14 @@ static const UINT MSG_BPM = WM_APP + 8;
 static const int ID_CARGAR = 100, ID_PLAY = 200, ID_VOL = 300, ID_FUNDIR = 400;
 static const int ID_PARAR = 500, ID_COMANDOS = 501, ID_ACERCA = 502;
 static const int ID_GRABAR = 503;
+static const int ID_EQ = 600;   // 600 + plato*3 + banda (0 graves, 1 medios, 2 agudos)
 static HWND g_grabarBtn = nullptr;
 static void AlternarGrabacion();
 static const UINT MSG_TERMINO = WM_APP + 10;
 
 static HWND g_ventana = nullptr;
 static HWND g_nombreTxt[4]{}, g_cargar[4]{}, g_play[4]{}, g_vol[4]{}, g_fundir[4]{};
+static HWND g_eq[4][3]{};
 static bool g_automix = false;
 static HFONT g_fuente = nullptr;
 
@@ -146,6 +148,7 @@ static int PlatoDesdeFoco() {
     for (int i = 0; i < 4; i++) {
         if (f == g_cargar[i] || f == g_play[i] || f == g_vol[i] || f == g_fundir[i] || f == g_nombreTxt[i])
             return i;
+        for (int b = 0; b < 3; b++) if (f == g_eq[i][b]) return i;
     }
     return -1;
 }
@@ -257,6 +260,13 @@ static void MostrarComandos(HWND padre) {
         L"Al cargar una canción, el Mix calcula su ritmo (BPM) solo y te lo dice",
         L"Teclas 1 a 9 y 0: pads de la página actual; página 1 ritmos que se apagan con la misma tecla, página 2 efectos",
         L"Control más K: cambiar la página de pads",
+        L"V: encender o apagar el flanger del plato donde estás; B: el reverb",
+        L"U: quitar la voz del plato donde estás para karaoke (sin voz, solo voz y completa otra vez)",
+        L"K: keylock del plato donde estás, cambia la velocidad sin cambiar el tono",
+        L"Mantén la N: la canción frena como tornamesa parándose; al soltar arranca de nuevo",
+        L"Retroceso baja la velocidad de la canción y Shift Retroceso la sube; Control Alt Mayúscula B vuelve a la normal",
+        L"Shift 2: eco claro en las canciones, un rebote cada tercio de segundo",
+        L"Cada plato tiene barras de graves, medios y agudos debajo de su volumen, manejadas con las flechas",
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
@@ -288,7 +298,7 @@ static void MostrarComandos(HWND padre) {
 
 static void AcercaDe(HWND padre) {
     std::wstring t =
-        L"Ol Producciones Mix (versión C++, etapa 1)\r\n"
+        L"Ol Producciones Mix (versión C++, etapa 3)\r\n"
         L"Creado por Osvaldo Luis Ortiz Martínez.\r\n\r\n"
         L"Programa gratis y de código cerrado. Licencia de uso personal y no comercial. "
         L"No se puede vender, copiar ni modificar. Los ritmos y sonidos incluidos son "
@@ -312,6 +322,19 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_HSCROLL: {
         HWND barra = (HWND)lp;
+        for (int i = 0; i < 4; i++) {
+            for (int b = 0; b < 3; b++) {
+                if (barra == g_eq[i][b]) {
+                    static const wchar_t* nb[3] = { L"Graves", L"Medios", L"Agudos" };
+                    int db = (int)SendMessageW(barra, TBM_GETPOS, 0, 0) - 12;
+                    audio::PonerEqDb(i, b, db);
+                    std::wstring d = (db > 0 ? L"más " : db < 0 ? L"menos " : L"") + std::to_wstring(db > 0 ? db : -db);
+                    voz::Decir(std::wstring(nb[b]) + L" del plato " + std::to_wstring(i + 1) +
+                               (db == 0 ? L", al centro." : L", " + d + L" decibelios."));
+                    return 0;
+                }
+            }
+        }
         for (int i = 0; i < 4; i++) {
             if (barra == g_vol[i]) {
                 int v = (int)SendMessageW(barra, TBM_GETPOS, 0, 0);
@@ -437,6 +460,19 @@ static void AlternarGrabacion() {
     voz::Decir(L"Grabando la mezcla, solo el audio del programa, sin la voz del lector de pantalla. Pulsa R para parar.");
 }
 
+// Plato al que van los efectos: el del foco; si no, el primero que suena; si no, el 1.
+static int PlatoEfectos() {
+    int i = PlatoDesdeFoco();
+    if (i >= 0) return i;
+    for (int k = 0; k < 4; k++) if (audio::Info(k).sonando) return k;
+    return 0;
+}
+
+static void TempoNormalTodo() {
+    for (int i = 0; i < 4; i++) audio::TempoNormal(i);
+    voz::Decir(L"Todos los platos vuelven a su velocidad normal.");
+}
+
 // Atajos de teclado: se revisan en el bucle de mensajes, antes de que los
 // botones consuman las teclas. Devuelve true si la tecla ya quedó atendida.
 static bool AtajoTeclado(const MSG& msg) {
@@ -458,12 +494,67 @@ static bool AtajoTeclado(const MSG& msg) {
         break;
     case '1': case '2': case '3': case '4': case '5': case '6': case '7': case '8': case '9': case '0':
         if (ctrl && shift && msg.wParam >= '1' && msg.wParam <= '4') { PlayPausa((int)msg.wParam - '1'); return true; }
+        if (shift && !ctrl && msg.wParam == '2') {
+            audio::AlternarEcoMusica();
+            voz::Decir(audio::EstadoEcoMusica()
+                ? L"Eco claro encendido en las canciones: se oye un rebote cada tercio de segundo. Shift 2 para apagarlo."
+                : L"Eco de las canciones apagado.");
+            return true;
+        }
         if (!ctrl && !shift) { TeclaPad(msg.wParam == '0' ? 9 : (int)msg.wParam - '1'); return true; }
+        break;
+    case 'V':
+        if (!ctrl) {
+            int i = PlatoEfectos();
+            bool a = !audio::EstadoFlanger(i);
+            audio::PonerFlanger(i, a);
+            voz::Decir(a ? L"Flanger encendido en el plato " + std::to_wstring(i + 1) + L". Otra vez V para apagarlo."
+                         : L"Flanger apagado en el plato " + std::to_wstring(i + 1) + L".");
+            return true;
+        }
+        break;
+    case 'B':
+        if (ctrl && (GetKeyState(VK_MENU) & 0x8000)) { TempoNormalTodo(); return true; }
+        if (!ctrl) {
+            int i = PlatoEfectos();
+            bool a = !audio::EstadoReverb(i);
+            audio::PonerReverb(i, a);
+            voz::Decir(a ? L"Reverb encendido en el plato " + std::to_wstring(i + 1) + L". Otra vez B para apagarlo."
+                         : L"Reverb apagado en el plato " + std::to_wstring(i + 1) + L".");
+            return true;
+        }
+        break;
+    case 'U':
+        if (!ctrl) {
+            int i = PlatoEfectos();
+            int modo = audio::CiclarVoz(i);
+            if (modo == 1) voz::Decir(L"Sin voz en el plato " + std::to_wstring(i + 1) + L", para karaoke en vivo. Otra vez U, solo voz.");
+            else if (modo == 2) voz::Decir(L"Solo voz en el plato " + std::to_wstring(i + 1) + L". Otra vez U, canción completa.");
+            else voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" suena completo otra vez.");
+            return true;
+        }
         break;
     case 'K':
         if (ctrl) {
             g_paginaPads = g_paginaPads == 1 ? 2 : 1;
             voz::Decir(g_paginaPads == 1 ? L"Página de pads 1: ritmos." : L"Página de pads 2: efectos.");
+            return true;
+        }
+        if (!ctrl) {
+            int i = PlatoEfectos();
+            bool k = !audio::EstadoKeylock(i);
+            audio::PonerKeylock(i, k);
+            voz::Decir(k ? L"Keylock encendido en el plato " + std::to_wstring(i + 1) + L": al cambiar la velocidad el tono no cambia."
+                         : L"Keylock apagado en el plato " + std::to_wstring(i + 1) + L".");
+            return true;
+        }
+        break;
+    case VK_BACK:
+        if (!ctrl) {
+            int i = PlatoEfectos();
+            double t = audio::AjustarTempo(i, shift ? 1.0 : -1.0);
+            voz::Decir(L"Velocidad del plato " + std::to_wstring(i + 1) + L": " +
+                       std::to_wstring((int)(t * 100 + 0.5)) + L" por ciento. Control Alt Mayúscula B vuelve a la velocidad normal.");
             return true;
         }
         break;
@@ -507,6 +598,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                 760, 620, nullptr, nullptr, inst, nullptr);
 
+    static const wchar_t* bandas[3] = { L"Graves", L"Medios", L"Agudos" };
     for (int i = 0; i < 4; i++) {
         int y = 20 + i * 100;
         g_nombreTxt[i] = CrearControl(L"Static", (L"Plato " + std::to_wstring(i + 1) + L": sin música").c_str(),
@@ -525,6 +617,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
         SendMessageW(g_vol[i], TBM_SETPAGESIZE, 0, 10);
         // Nombre accesible para NVDA.
         SetWindowTextW(g_vol[i], (L"Volumen del plato " + std::to_wstring(i + 1)).c_str());
+        for (int b = 0; b < 3; b++) {
+            g_eq[i][b] = CreateWindowExW(0, TRACKBAR_CLASSW,
+                (std::wstring(bandas[b]) + L" del plato " + std::to_wstring(i + 1) + L", en decibelios").c_str(),
+                WS_VISIBLE | WS_CHILD | WS_TABSTOP | TBS_HORZ,
+                20 + b * 200, y + 66, 180, 30, g_ventana,
+                (HMENU)(INT_PTR)(ID_EQ + i * 3 + b), inst, nullptr);
+            SendMessageW(g_eq[i][b], TBM_SETRANGE, TRUE, MAKELONG(0, 24));   // 0..24 = -12..+12 dB
+            SendMessageW(g_eq[i][b], TBM_SETPOS, TRUE, 12);
+            SendMessageW(g_eq[i][b], TBM_SETPAGESIZE, 0, 4);
+        }
     }
     int yb = 20 + 4 * 100;
     CrearControl(L"Button", L"Parar todos los platos", BS_PUSHBUTTON | WS_TABSTOP, 20, yb, 220, 36, ID_PARAR);
@@ -552,6 +654,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        wchar_t claseFoco[64]{};
+        GetClassNameW(GetFocus(), claseFoco, 64);
+        bool focoEnTexto = _wcsicmp(claseFoco, L"Edit") == 0;
+        if (msg.message == WM_KEYDOWN && msg.wParam == 'N' && !focoEnTexto && !(msg.lParam & 0x40000000) &&
+            !(GetKeyState(VK_CONTROL) & 0x8000)) {
+            int i = PlatoEfectos();
+            audio::PonerFreno(i, true);
+            voz::Decir(L"Frenando el plato " + std::to_wstring(i + 1) + L". Suelta la N y arranca de nuevo.");
+            continue;
+        }
+        if (msg.message == WM_KEYUP && msg.wParam == 'N' && !focoEnTexto && !(GetKeyState(VK_CONTROL) & 0x8000)) {
+            for (int i = 0; i < 4; i++) audio::PonerFreno(i, false);
+            continue;
+        }
         if (msg.message == WM_KEYDOWN && AtajoTeclado(msg)) continue;
         if (!IsDialogMessageW(g_ventana, &msg)) {
             TranslateMessage(&msg);

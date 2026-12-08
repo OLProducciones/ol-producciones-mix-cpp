@@ -1,4 +1,6 @@
 #include "audio.h"
+#include "decodificador.h"
+#include "fx.h"
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -21,98 +23,7 @@ static const int CANALES = 2;
 static const int MUESTREO = 48000;
 
 // Decodificador de un archivo a float32 estéreo 48 kHz con Media Foundation.
-class Decodificador {
-public:
-    IMFSourceReader* rd = nullptr;
-    bool fin = false;
 
-    ~Decodificador() { Cerrar(); }
-
-    bool Abrir(const std::wstring& ruta, std::wstring& error) {
-        IMFAttributes* attrs = nullptr;
-        HRESULT hr = MFCreateAttributes(&attrs, 1);
-        if (SUCCEEDED(hr)) hr = MFCreateSourceReaderFromURL(ruta.c_str(), attrs, &rd);
-        if (attrs) attrs->Release();
-        if (FAILED(hr)) { error = L"No se pudo abrir el archivo."; return false; }
-
-        // Solo la primera pista de audio.
-        rd->SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS, FALSE);
-        rd->SetStreamSelection(MF_SOURCE_READER_FIRST_AUDIO_STREAM, TRUE);
-
-        IMFMediaType* tipo = nullptr;
-        hr = MFCreateMediaType(&tipo);
-        if (SUCCEEDED(hr)) hr = tipo->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
-        if (SUCCEEDED(hr)) hr = tipo->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
-        if (SUCCEEDED(hr)) hr = tipo->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, CANALES);
-        if (SUCCEEDED(hr)) hr = tipo->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, MUESTREO);
-        if (SUCCEEDED(hr)) hr = tipo->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32);
-        if (SUCCEEDED(hr)) hr = tipo->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, CANALES * 4);
-        if (SUCCEEDED(hr)) hr = tipo->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MUESTREO * CANALES * 4);
-        if (SUCCEEDED(hr)) hr = rd->SetCurrentMediaType(MF_SOURCE_READER_FIRST_AUDIO_STREAM, nullptr, tipo);
-        if (tipo) tipo->Release();
-        if (FAILED(hr)) { error = L"Formato de audio no soportado."; Cerrar(); return false; }
-        return true;
-    }
-
-    double Duracion() {
-        PROPVARIANT pv;
-        PropVariantInit(&pv);
-        double d = 0;
-        if (SUCCEEDED(rd->GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE,
-                                                   MF_PD_DURATION, &pv))) {
-            d = pv.uhVal.QuadPart / 10000000.0;
-        }
-        PropVariantClear(&pv);
-        return d;
-    }
-
-    void IrA(double seg) {
-        PROPVARIANT pv;
-        PropVariantInit(&pv);
-        pv.vt = VT_I8;
-        pv.hVal.QuadPart = (LONGLONG)(seg * 10000000.0);
-        rd->SetCurrentPosition(GUID_NULL, pv);
-        PropVariantClear(&pv);
-        fin = false;
-    }
-
-    // Llena dst (frames de 2 canales) con audio decodificado. Devuelve frames leídos.
-    UINT32 Leer(float* dst, UINT32 frames) {
-        if (!rd || fin) return 0;
-        UINT32 puestos = 0;
-        while (puestos < frames) {
-            IMFSample* sample = nullptr;
-            DWORD flags = 0;
-            HRESULT hr = rd->ReadSample(MF_SOURCE_READER_FIRST_AUDIO_STREAM, 0,
-                                        nullptr, &flags, nullptr, &sample);
-            if (FAILED(hr)) { fin = true; break; }
-            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { fin = true; if (sample) sample->Release(); break; }
-            if (!sample) { if (flags & MF_SOURCE_READERF_STREAMTICK) continue; break; }
-            IMFMediaBuffer* buf = nullptr;
-            sample->ConvertToContiguousBuffer(&buf);
-            sample->Release();
-            if (!buf) continue;
-            BYTE* datos = nullptr;
-            DWORD largo = 0;
-            buf->Lock(&datos, nullptr, &largo);
-            UINT32 framesBuf = largo / (CANALES * 4);
-            UINT32 caben = frames - puestos;
-            UINT32 copiar = (framesBuf < caben) ? framesBuf : caben;
-            memcpy(dst + (size_t)puestos * CANALES, datos, (size_t)copiar * CANALES * 4);
-            buf->Unlock();
-            buf->Release();
-            puestos += copiar;
-            if (copiar < framesBuf) { /* descarta el resto; poco frecuente */ }
-        }
-        return puestos;
-    }
-
-    void Cerrar() {
-    ApagarMic();
-    PararGrabacion();
-        if (rd) { rd->Release(); rd = nullptr; }
-    }
-};
 
 static IMMDeviceEnumerator* g_enum = nullptr;
 static IMMDevice* g_dev = nullptr;
@@ -130,6 +41,8 @@ static float* g_ecoBuf = nullptr;
 static UINT32 g_ecoPos = 0;
 static const UINT32 ECO_FRAMES = 48000 * 35 / 100;  // 0.35 s
 static const float ECO_VOL = 0.4f, ECO_REAL = 0.35f;
+// Eco claro de las canciones (Shift 2): se aplica a los platos nuevos y actuales.
+static bool g_ecoMusica = false;
 // Grabación de la mezcla
 static FILE* g_grab = nullptr;
 static UINT32 g_grabFrames = 0;
@@ -181,11 +94,12 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                 Plato& p = g_platos[i];
                 if (!p.sonando || p.pausado || !p.decodificador) { p.volActual = 0; continue; }
                 Decodificador* dec = (Decodificador*)p.decodificador;
+                fx::CadenaFx* efectos = (fx::CadenaFx*)p.efectos;
                 UINT32 quedan = libres;
                 float* dest = out;
                 while (quedan > 0) {
                     UINT32 pedir = quedan > 8192 ? 8192 : quedan;
-                    UINT32 leidos = dec->Leer(tmp, pedir);
+                    UINT32 leidos = efectos ? efectos->Leer(dec, tmp, pedir) : dec->Leer(tmp, pedir);
                     if (leidos == 0) {
                         p.sonando = false;
                         p.posSeg = p.cueSeg;
@@ -456,6 +370,8 @@ bool Iniciar() {
 }
 
 void Cerrar() {
+    ApagarMic();
+    PararGrabacion();
     g_vivo = false;
     if (g_evento) SetEvent(g_evento);
     if (g_hilo) { WaitForSingleObject(g_hilo, 2000); CloseHandle(g_hilo); g_hilo = nullptr; }
@@ -464,6 +380,7 @@ void Cerrar() {
         std::lock_guard<std::mutex> lk(g_mutex);
         for (int i = 0; i < NUM_PLATOS; i++) {
             if (g_platos[i].decodificador) { delete (Decodificador*)g_platos[i].decodificador; }
+            if (g_platos[i].efectos) { delete (fx::CadenaFx*)g_platos[i].efectos; }
             g_platos[i] = Plato();
         }
         for (auto& s : g_sueltos) delete s.dec;
@@ -485,6 +402,7 @@ bool Cargar(int i, const std::wstring& ruta, std::wstring& error) {
     std::lock_guard<std::mutex> lk(g_mutex);
     Plato& p = g_platos[i];
     if (p.decodificador) delete (Decodificador*)p.decodificador;
+    if (p.efectos) delete (fx::CadenaFx*)p.efectos;
     std::wstring nombre = ruta;
     size_t b = nombre.find_last_of(L"\\/");
     if (b != std::wstring::npos) nombre = nombre.substr(b + 1);
@@ -496,6 +414,9 @@ bool Cargar(int i, const std::wstring& ruta, std::wstring& error) {
     p.nombre = nombre;
     p.duracionSeg = dur;
     p.decodificador = dec;
+    p.efectos = new fx::CadenaFx();
+    ((fx::CadenaFx*)p.efectos)->Reiniciar();
+    ((fx::CadenaFx*)p.efectos)->PonerEco(g_ecoMusica);
     p.volumen = 80;
     return true;
 }
@@ -504,6 +425,7 @@ void Descargar(int i) {
     std::lock_guard<std::mutex> lk(g_mutex);
     Plato& p = g_platos[i];
     if (p.decodificador) delete (Decodificador*)p.decodificador;
+    if (p.efectos) delete (fx::CadenaFx*)p.efectos;
     p = Plato();
 }
 
@@ -593,6 +515,7 @@ Plato Info(int i) {
     std::lock_guard<std::mutex> lk(g_mutex);
     Plato copia = g_platos[i];
     copia.decodificador = nullptr;
+    copia.efectos = nullptr;
     return copia;
 }
 
@@ -602,6 +525,7 @@ std::vector<Plato> InfoTodos() {
     for (int i = 0; i < NUM_PLATOS; i++) {
         Plato c = g_platos[i];
         c.decodificador = nullptr;
+        c.efectos = nullptr;
         v.push_back(c);
     }
     return v;
@@ -661,6 +585,95 @@ double SegundosRestantes(int i) {
     Plato& p = g_platos[i];
     if (!p.sonando) return -1;
     return p.duracionSeg - p.posSeg;
+}
+
+void PonerFlanger(int i, bool a) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerFlanger(a);
+}
+bool EstadoFlanger(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return false;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos && ((fx::CadenaFx*)g_platos[i].efectos)->Flanger();
+}
+void PonerReverb(int i, bool a) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerReverb(a);
+}
+bool EstadoReverb(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return false;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos && ((fx::CadenaFx*)g_platos[i].efectos)->Reverb();
+}
+int CiclarVoz(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return 0;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_platos[i].efectos) return 0;
+    fx::CadenaFx* efx = (fx::CadenaFx*)g_platos[i].efectos;
+    int m = (efx->Voz() + 1) % 3;
+    efx->PonerVoz(m);
+    return m;
+}
+int ModoVoz(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return 0;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos ? ((fx::CadenaFx*)g_platos[i].efectos)->Voz() : 0;
+}
+void PonerEqDb(int i, int banda, int db) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerEqDb(banda, db);
+}
+int LeerEqDb(int i, int banda) {
+    if (i < 0 || i >= NUM_PLATOS){ return 0;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos ? ((fx::CadenaFx*)g_platos[i].efectos)->EqDb(banda) : 0;
+}
+double AjustarTempo(int i, double deltaPct) {
+    if (i < 0 || i >= NUM_PLATOS){ return 1.0;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_platos[i].efectos) return 1.0;
+    fx::CadenaFx* efx = (fx::CadenaFx*)g_platos[i].efectos;
+    double t = efx->Tempo() + deltaPct / 100.0;
+    efx->PonerTempo(t);
+    return efx->Tempo();
+}
+void TempoNormal(int i) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerTempo(1.0);
+}
+double LeerTempo(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return 1.0;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos ? ((fx::CadenaFx*)g_platos[i].efectos)->Tempo() : 1.0;
+}
+void PonerKeylock(int i, bool k) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerKeylock(k);
+}
+bool EstadoKeylock(int i) {
+    if (i < 0 || i >= NUM_PLATOS){ return false;}
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_platos[i].efectos && ((fx::CadenaFx*)g_platos[i].efectos)->Keylock();
+}
+void PonerFreno(int i, bool f) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerFreno(f);
+}
+void AlternarEcoMusica() {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    g_ecoMusica = !g_ecoMusica;
+    for (int i = 0; i < NUM_PLATOS; i++)
+        if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerEco(g_ecoMusica);
+}
+bool EstadoEcoMusica() {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_ecoMusica;
 }
 
 } // namespace audio
