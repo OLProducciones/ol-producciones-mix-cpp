@@ -12,6 +12,7 @@
 #include "voice.h"
 #include "update.h"
 #include "compat.h"
+#include "packs.h"
 
 #pragma comment(lib, "comctl32")
 
@@ -259,6 +260,7 @@ static void MostrarComandos(HWND padre) {
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
+        L"P: packs de música libre para mezclar; eliges el género y se descarga a Documentos",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
         L"Escape: cerrar esta lista",
@@ -447,6 +449,7 @@ static bool AtajoTeclado(const MSG& msg) {
     switch (msg.wParam) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
     case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
+    case 'P': if (!ctrl) { packs::MostrarDialogo(g_ventana); return true; } break;
     case 'I': if (!ctrl) { AlternarMic(); return true; } break;
     case 'H': if (!ctrl) { MostrarComandos(g_ventana); return true; } break;
     case 'M':
