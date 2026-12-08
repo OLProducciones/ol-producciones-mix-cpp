@@ -18,4 +18,9 @@ std::wstring TextoPendiente();
 std::wstring UrlPendiente();
 void AvisarAhora();
 
+// Descarga e instala solo la versión nueva encontrada (en un hilo aparte):
+// avisa en voz alta, baja el zip, lo descomprime, cambia los archivos con un
+// script y reabre el programa. No pide nada al usuario.
+void AplicarAhora();
+
 } // namespace actualiza

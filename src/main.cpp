@@ -651,9 +651,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
     actualiza::EnlazarVentana(g_ventana, MSG_ACTUALIZA);
     actualiza::Iniciar([](const std::wstring& texto, const std::wstring& url) {
         voz::Decir(texto);
-        std::wstring cuerpo = texto + L"\n\n¿Quieres abrir la página de descarga ahora?";
-        if (MessageBoxW(g_ventana, cuerpo.c_str(), L"Actualización de Ol Producciones Mix", MB_YESNO | MB_ICONINFORMATION) == IDYES && !url.empty())
-            ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        // Se actualiza solo, sin preguntar (regla del jefe): url vacía = solo un aviso hablado.
+        if (!url.empty()) actualiza::AplicarAhora();
     });
     if (!audio::Iniciar()) {
         MessageBoxW(g_ventana, L"No se pudo iniciar el audio de Windows.", L"Ol Producciones Mix", MB_ICONERROR);
