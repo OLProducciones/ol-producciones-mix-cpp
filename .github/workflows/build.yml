@@ -12,6 +12,9 @@ jobs:
         run: cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
       - name: Compilar
         run: cmake --build build --config Release
+      - name: Prueba de compatibilidad de archivos con la v1.22
+        shell: cmd
+        run: build\Release\olmix.exe --autotest
       - name: Copiar DLL de NVDA y efectos
         shell: pwsh
         run: |

@@ -11,6 +11,7 @@
 #include "audio.h"
 #include "voice.h"
 #include "update.h"
+#include "compat.h"
 
 #pragma comment(lib, "comctl32")
 
@@ -114,12 +115,22 @@ static void CargarEnPlato(int i) {
         return;
     }
     RecordarCarpeta(archivo);
+    compat::RegistrarHistorial(archivo);
     {
         std::wstring ruta = archivo;
-        std::thread([i, ruta] {
-            double b = audio::EstimarBpm(ruta);
-            if (b > 0 && g_ventana) PostMessageW(g_ventana, MSG_BPM, (WPARAM)i, (LPARAM)(int)(b * 10));
-        }).detach();
+        double recordado = compat::BuscarBpm(ruta);
+        if (recordado > 0) {
+            // La v1.22 o esta misma versión ya midieron esta canción: no se vuelve a analizar.
+            audio::PonerBpm(i, recordado);
+        } else {
+            std::thread([i, ruta] {
+                double b = audio::EstimarBpm(ruta);
+                if (b > 0) {
+                    compat::GuardarBpm(ruta, b);
+                    if (g_ventana) PostMessageW(g_ventana, MSG_BPM, (WPARAM)i, (LPARAM)(int)(b * 10));
+                }
+            }).detach();
+        }
     }
     audio::Plato p = audio::Info(i);
     SetWindowTextW(g_nombreTxt[i], (L"Plato " + std::to_wstring(i + 1) + L": " + p.nombre).c_str());
@@ -467,7 +478,13 @@ static bool AtajoTeclado(const MSG& msg) {
     return false;
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int mostrar) {
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
+    if (lpCmdLine && wcsstr(lpCmdLine, L"--autotest")) {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+        int r = compat::AutoTest();
+        wprintf(L"Autotest terminado con %d falla(s).\r\n", r);
+        return r;
+    }
     INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
