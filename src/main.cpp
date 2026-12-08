@@ -13,6 +13,7 @@
 #include "update.h"
 #include "compat.h"
 #include "packs.h"
+#include "biblioteca.h"
 
 #pragma comment(lib, "comctl32")
 
@@ -25,6 +26,7 @@ static const int ID_GRABAR = 503;
 static const int ID_EQ = 600;   // 600 + plato*3 + banda (0 graves, 1 medios, 2 agudos)
 static HWND g_grabarBtn = nullptr;
 static void AlternarGrabacion();
+static int PlatoEfectos();
 static const UINT MSG_TERMINO = WM_APP + 10;
 
 static HWND g_ventana = nullptr;
@@ -99,28 +101,15 @@ static void ActualizarBotonPlay(int i) {
     SetWindowTextW(g_play[i], t.c_str());
 }
 
-static void CargarEnPlato(int i) {
-    wchar_t archivo[MAX_PATH]{};
-    OPENFILENAMEW ofn{};
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = g_ventana;
-    std::wstring ini = CarpetaRecordada();
-    ofn.lpstrInitialDir = ini.c_str();
-    ofn.lpstrFile = archivo;
-    ofn.nMaxFile = MAX_PATH;
-    ofn.lpstrFilter = L"Música (*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg)\0*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg\0Todos (*.*)\0*.*\0";
-    ofn.lpstrTitle = L"Elige la música para el plato";
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
-    if (!GetOpenFileNameW(&ofn)) return;
+static void CargarRutaEnPlato(int i, const std::wstring& ruta) {
     std::wstring err;
-    if (!audio::Cargar(i, archivo, err)) {
+    if (!audio::Cargar(i, ruta, err)) {
         voz::Decir(L"No se pudo cargar en el plato " + std::to_wstring(i + 1) + L". " + err);
         return;
     }
-    RecordarCarpeta(archivo);
-    compat::RegistrarHistorial(archivo);
+    RecordarCarpeta(ruta);
+    compat::RegistrarHistorial(ruta);
     {
-        std::wstring ruta = archivo;
         double recordado = compat::BuscarBpm(ruta);
         if (recordado > 0) {
             // La v1.22 o esta misma versión ya midieron esta canción: no se vuelve a analizar.
@@ -141,6 +130,28 @@ static void CargarEnPlato(int i) {
     voz::Decir(L"Plato " + std::to_wstring(i + 1) + L" cargado con " + p.nombre +
                L". No suena todavía. Pulsa Intro o la tecla Q para reproducir.");
     SetFocus(g_play[i]);
+}
+
+static void CargarEnPlato(int i) {
+    wchar_t archivo[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_ventana;
+    std::wstring ini = CarpetaRecordada();
+    ofn.lpstrInitialDir = ini.c_str();
+    ofn.lpstrFile = archivo;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrFilter = L"Música (*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg)\0*.mp3;*.wav;*.m4a;*.wma;*.flac;*.ogg\0Todos (*.*)\0*.*\0";
+    ofn.lpstrTitle = L"Elige la música para el plato";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (!GetOpenFileNameW(&ofn)) return;
+    CargarRutaEnPlato(i, archivo);
+}
+
+static void AbrirBiblioteca() {
+    int plato = PlatoEfectos();
+    biblioteca::Mostrar(g_ventana, g_fuente, CarpetaRecordada(),
+        [plato](const std::wstring& ruta) { CargarRutaEnPlato(plato, ruta); });
 }
 
 static int PlatoDesdeFoco() {
@@ -267,6 +278,7 @@ static void MostrarComandos(HWND padre) {
         L"Retroceso baja la velocidad de la canción y Shift Retroceso la sube; Control Alt Mayúscula B vuelve a la normal",
         L"Shift 2: eco claro en las canciones, un rebote cada tercio de segundo",
         L"Cada plato tiene barras de graves, medios y agudos debajo de su volumen, manejadas con las flechas",
+        L"L: abrir la biblioteca de música; busca escribiendo y con Intro cargas la canción elegida en el plato donde estás; incluye el historial de lo que sonó",
         L"I: prender o apagar el micrófono (sale por los altavoces y entra a la grabación)",
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
@@ -486,6 +498,7 @@ static bool AtajoTeclado(const MSG& msg) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
     case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
     case 'P': if (!ctrl) { packs::MostrarDialogo(g_ventana); return true; } break;
+    case 'L': if (!ctrl) { AbrirBiblioteca(); return true; } break;
     case 'I': if (!ctrl) { AlternarMic(); return true; } break;
     case 'H': if (!ctrl) { MostrarComandos(g_ventana); return true; } break;
     case 'M':
