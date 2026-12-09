@@ -86,8 +86,8 @@ void Iniciar(std::function<void(const std::wstring&, const std::wstring&)> avisa
     g_avisar = avisar;
     g_vivo = true;
     g_hilo = std::thread([] {
-        // Primera revisión al minuto de arrancar, y luego cada 5 minutos (regla del jefe).
-        for (int espera = 60; g_vivo; espera = 5 * 60) {
+        // Primera revisión al minuto de arrancar, y luego cada hora a hora y media (regla del jefe).
+        for (int espera = 60; g_vivo; espera = 3600 + (int)(GetTickCount() % 1801)) {
             for (int i = 0; i < espera && g_vivo; i++) Sleep(1000);
             if (!g_vivo) break;
             Revisar();
