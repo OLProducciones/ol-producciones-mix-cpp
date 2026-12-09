@@ -301,6 +301,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"P: packs de música libre para mezclar; eliges el género y se descarga a Documentos",
+        L"Control más O: elegir el mapa de teclas (Mix de siempre, Virtual DJ o Ana Lucía). En los dos últimos, la barra espaciadora reproduce o pausa el plato donde estás",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
         L"Escape: cerrar esta lista",
@@ -513,6 +514,54 @@ static void TempoNormalTodo() {
 
 // Atajos de teclado: se revisan en el bucle de mensajes, antes de que los
 // botones consuman las teclas. Devuelve true si la tecla ya quedó atendida.
+// Mapas de teclas (Control O): 0 Mix de siempre, 1 Virtual DJ, 2 Ana Lucía.
+static int g_mapaTeclas = 0;
+static const wchar_t* NOMBRES_MAPA[3] = { L"Mix de siempre", L"Virtual DJ", L"Ana Lucía" };
+static std::wstring ArchivoMapa() { return CarpetaExe() + L"mapa-teclas.txt"; }
+static void CargarMapa() {
+    HANDLE h = CreateFileW(ArchivoMapa().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    char b[8]{}; DWORD n = 0; ReadFile(h, b, 1, &n, nullptr); CloseHandle(h);
+    if (n == 1 && b[0] >= '0' && b[0] <= '2') g_mapaTeclas = b[0] - '0';
+}
+static void GuardarMapa() {
+    HANDLE h = CreateFileW(ArchivoMapa().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    char c = (char)('0' + g_mapaTeclas); DWORD n = 0; WriteFile(h, &c, 1, &n, nullptr); CloseHandle(h);
+}
+static void MostrarConfig(HWND padre) {
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"#32770", L"Configuración de teclas",
+                               WS_VISIBLE | WS_POPUP | WS_CAPTION | WS_SYSMENU, 140, 140, 460, 230, padre, nullptr, nullptr, nullptr);
+    HWND et = CreateWindowExW(0, L"STATIC", L"Mapa de teclas. Flechas para elegir, Intro para aceptar, Escape para cerrar.",
+                              WS_VISIBLE | WS_CHILD, 10, 8, 430, 36, dlg, nullptr, nullptr, nullptr);
+    SendMessageW(et, WM_SETFONT, (WPARAM)g_fuente, TRUE);
+    HWND lista = CreateWindowExW(0, L"LISTBOX", L"Mapa de teclas", WS_VISIBLE | WS_CHILD | WS_TABSTOP | LBS_NOTIFY,
+                                 10, 50, 430, 110, dlg, (HMENU)1, nullptr, nullptr);
+    SendMessageW(lista, WM_SETFONT, (WPARAM)g_fuente, TRUE);
+    for (auto n : NOMBRES_MAPA) SendMessageW(lista, LB_ADDSTRING, 0, (LPARAM)n);
+    SendMessageW(lista, LB_SETCURSEL, g_mapaTeclas, 0);
+    SetFocus(lista);
+    EnableWindow(padre, FALSE);
+    MSG msg;
+    while (IsWindow(dlg) && GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { DestroyWindow(dlg); break; }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+            int sel = (int)SendMessageW(lista, LB_GETCURSEL, 0, 0);
+            if (sel >= 0 && sel < 3) {
+                g_mapaTeclas = sel; GuardarMapa();
+                DestroyWindow(dlg);
+                EnableWindow(padre, TRUE); SetForegroundWindow(padre);
+                voz::Decir(std::wstring(L"Mapa de teclas: ") + NOMBRES_MAPA[sel] + L".");
+                return;
+            }
+        }
+        if (msg.message == WM_CLOSE && msg.hwnd == dlg) { DestroyWindow(dlg); break; }
+        if (!IsDialogMessageW(dlg, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+    }
+    EnableWindow(padre, TRUE);
+    SetForegroundWindow(padre);
+}
+
 static bool AtajoTeclado(const MSG& msg) {
     bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
     bool shift = GetKeyState(VK_SHIFT) & 0x8000;
@@ -520,6 +569,12 @@ static bool AtajoTeclado(const MSG& msg) {
     GetClassNameW(GetFocus(), clase, 64);
     bool enTexto = _wcsicmp(clase, L"Edit") == 0;
     if (enTexto) return false;
+    if (ctrl && !shift && msg.wParam == 'O') { MostrarConfig(g_ventana); return true; }
+    if (!ctrl && !shift && msg.wParam == VK_SPACE && g_mapaTeclas != 0) {
+        // Virtual DJ y Ana Lucía: la barra espaciadora reproduce o pausa el plato donde estás.
+        PlayPausa(PlatoEfectos());
+        return true;
+    }
     switch (msg.wParam) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
     case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
@@ -753,6 +808,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
     CrearControl(L"Button", L"Lista de comandos, tecla H", BS_PUSHBUTTON | WS_TABSTOP, 250, yb, 220, 36, ID_COMANDOS);
     CrearControl(L"Button", L"Acerca de y licencia", BS_PUSHBUTTON | WS_TABSTOP, 480, yb, 220, 36, ID_ACERCA);
 
+    CargarMapa();
     if (!voz::Iniciar()) { /* sigue sin voz; la interfaz queda usable con NVDA */ }
     voz::Decir(L"Iniciando O ele Producciones Mix.");
     actualiza::EnlazarVentana(g_ventana, MSG_ACTUALIZA);
