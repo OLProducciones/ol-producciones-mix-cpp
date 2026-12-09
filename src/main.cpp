@@ -34,6 +34,8 @@ static const UINT MSG_TERMINO = WM_APP + 10;
 static HWND g_ventana = nullptr;
 static HWND g_nombreTxt[4]{}, g_cargar[4]{}, g_play[4]{}, g_vol[4]{}, g_fundir[4]{};
 static HWND g_eq[4][3]{};
+static HWND g_tempo[4]{};
+static const int ID_TEMPO = 700;
 static bool g_automix = false;
 static HFONT g_fuente = nullptr;
 
@@ -384,6 +386,14 @@ static LRESULT CALLBACK ProcVentana(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             }
         }
         for (int i = 0; i < 4; i++) {
+            if (barra == g_tempo[i]) {
+                int v = (int)SendMessageW(barra, TBM_GETPOS, 0, 0);
+                audio::PonerTempoPct(i, v);
+                voz::Decir(L"Velocidad del plato " + std::to_wstring(i + 1) + L", " + std::to_wstring(v) + L" por ciento" + (v == 100 ? L", normal." : L"."));
+                return 0;
+            }
+        }
+        for (int i = 0; i < 4; i++) {
             if (barra == g_vol[i]) {
                 int v = (int)SendMessageW(barra, TBM_GETPOS, 0, 0);
                 audio::PonerVolumen(i, v);
@@ -525,7 +535,7 @@ static int PlatoEfectos() {
 }
 
 static void TempoNormalTodo() {
-    for (int i = 0; i < 4; i++) audio::TempoNormal(i);
+    for (int i = 0; i < 4; i++) { audio::TempoNormal(i); if (g_tempo[i]) SendMessageW(g_tempo[i], TBM_SETPOS, TRUE, 100); }
     voz::Decir(L"Todos los platos vuelven a su velocidad normal.");
 }
 
@@ -749,6 +759,7 @@ static bool AtajoTeclado(const MSG& msg) {
         if (!ctrl) {
             int i = PlatoEfectos();
             double t = audio::AjustarTempo(i, shift ? 1.0 : -1.0);
+            if (g_tempo[i]) SendMessageW(g_tempo[i], TBM_SETPOS, TRUE, (LPARAM)(int)(t * 100 + 0.5));
             voz::Decir(L"Velocidad del plato " + std::to_wstring(i + 1) + L": " +
                        std::to_wstring((int)(t * 100 + 0.5)) + L" por ciento. Control Alt Mayúscula B vuelve a la velocidad normal.");
             return true;
@@ -792,7 +803,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
 
     g_ventana = CreateWindowExW(0, CLASE, L"Ol Producciones Mix",
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                760, 620, nullptr, nullptr, inst, nullptr);
+                                830, 620, nullptr, nullptr, inst, nullptr);
 
     static const wchar_t* bandas[3] = { L"Graves", L"Medios", L"Agudos" };
     for (int i = 0; i < 4; i++) {
@@ -823,6 +834,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
             SendMessageW(g_eq[i][b], TBM_SETPOS, TRUE, 12);
             SendMessageW(g_eq[i][b], TBM_SETPAGESIZE, 0, 4);
         }
+        g_tempo[i] = CreateWindowExW(0, TRACKBAR_CLASSW, (L"Velocidad del plato " + std::to_wstring(i + 1) + L", por ciento").c_str(),
+                                     WS_VISIBLE | WS_CHILD | WS_TABSTOP | TBS_HORZ,
+                                     620, y + 66, 170, 30, g_ventana, (HMENU)(INT_PTR)(ID_TEMPO + i), inst, nullptr);
+        SendMessageW(g_tempo[i], TBM_SETRANGE, TRUE, MAKELONG(80, 125));
+        SendMessageW(g_tempo[i], TBM_SETPOS, TRUE, 100);
+        SendMessageW(g_tempo[i], TBM_SETPAGESIZE, 0, 5);
+        SetWindowTextW(g_tempo[i], (L"Velocidad del plato " + std::to_wstring(i + 1) + L", por ciento").c_str());
     }
     int yb = 20 + 4 * 100;
     CrearControl(L"Button", L"Parar todos los platos", BS_PUSHBUTTON | WS_TABSTOP, 20, yb, 220, 36, ID_PARAR);

@@ -875,6 +875,13 @@ double AjustarTempo(int i, double deltaPct) {
     efx->PonerTempo(t);
     return efx->Tempo();
 }
+void PonerTempoPct(int i, int pct) {
+    if (i < 0 || i >= NUM_PLATOS) return;
+    if (pct < 80) pct = 80;
+    if (pct > 125) pct = 125;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_platos[i].efectos) ((fx::CadenaFx*)g_platos[i].efectos)->PonerTempo(pct / 100.0);
+}
 void TempoNormal(int i) {
     if (i < 0 || i >= NUM_PLATOS) return;
     std::lock_guard<std::mutex> lk(g_mutex);

@@ -52,6 +52,7 @@ bool Reproducir(int i);         // desde el cue si lo hay
 void Pausar(int i);
 void Parar(int i);              // detiene y vuelve al cue
 bool MarcarCue(int i);          // fija el cue en la posición actual del plato
+void PonerTempoPct(int i, int pct);  // deslizador: 80..125 por ciento
 void PonerVolumen(int i, int v);
 void FundirHacia(int i, double segundos = 3.0);
 void PararTodos();
