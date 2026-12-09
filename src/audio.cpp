@@ -693,6 +693,14 @@ void Parar(int i) {
     p.volPaso = 0;
 }
 
+bool MarcarCue(int i) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    Plato& p = g_platos[i];
+    if (!p.cargado || !p.decodificador) return false;
+    p.cueSeg = p.posSeg;
+    return true;
+}
+
 void PonerVolumen(int i, int v) {
     std::lock_guard<std::mutex> lk(g_mutex);
     Plato& p = g_platos[i];

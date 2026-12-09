@@ -221,6 +221,23 @@ static void TeclaQ() {
     }
 }
 
+// Cue estilo Virtual DJ: sonando = vuelve al cue y se detiene; parado o en pausa = marca el cue aquí.
+// Con Shift (o forzando) marca el cue en la posición actual aunque esté sonando.
+static void TeclaCue(bool marcarYa) {
+    int i = PlatoEfectos();
+    audio::Plato p = audio::Info(i);
+    if (!p.cargado) { voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música cargada."); return; }
+    bool sonandoAhora = p.sonando && !p.pausado;
+    if (sonandoAhora && !marcarYa) {
+        audio::Parar(i);
+        ActualizarBotonPlay(i);
+        voz::Decir(L"Plato " + std::to_wstring(i + 1) + L", de vuelta en el cue, segundo " + std::to_wstring((int)(p.cueSeg + 0.5)) + L".");
+    } else {
+        audio::MarcarCue(i);
+        voz::Decir(L"Cue marcado en el plato " + std::to_wstring(i + 1) + L", segundo " + std::to_wstring((int)(p.posSeg + 0.5)) + L".");
+    }
+}
+
 static void Fundir(int i) {
     audio::Plato p = audio::Info(i);
     if (!p.cargado) {
@@ -301,7 +318,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"P: packs de música libre para mezclar; eliges el género y se descarga a Documentos",
-        L"Control más O: elegir el mapa de teclas (Mix de siempre, Virtual DJ o Ana Lucía). En los dos últimos, la barra espaciadora reproduce o pausa el plato donde estás",
+        L"Control más O: elegir el mapa de teclas (Mix de siempre, Virtual DJ o Ana Lucía). En Virtual DJ la barra espaciadora reproduce o pausa; en Ana Lucía es el cue (sonando vuelve al cue; parado marca el cue; Shift más espacio marca el cue sin parar)",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
         L"Escape: cerrar esta lista",
@@ -570,7 +587,12 @@ static bool AtajoTeclado(const MSG& msg) {
     bool enTexto = _wcsicmp(clase, L"Edit") == 0;
     if (enTexto) return false;
     if (ctrl && !shift && msg.wParam == 'O') { MostrarConfig(g_ventana); return true; }
-    if (!ctrl && !shift && msg.wParam == VK_SPACE && g_mapaTeclas != 0) {
+    if (!ctrl && msg.wParam == VK_SPACE && g_mapaTeclas == 2) {
+        // Ana Lucía: la barra espaciadora es el cue; con Shift marca el cue sin detener la música.
+        TeclaCue(shift);
+        return true;
+    }
+    if (!ctrl && !shift && msg.wParam == VK_SPACE && g_mapaTeclas == 1) {
         // Virtual DJ y Ana Lucía: la barra espaciadora reproduce o pausa el plato donde estás.
         PlayPausa(PlatoEfectos());
         return true;
