@@ -321,7 +321,7 @@ static void MostrarComandos(HWND padre) {
         L"Control más F1: eco del micrófono, la voz rebota suave como en la radio",
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"P: packs de música libre para mezclar; eliges el género y se descarga a Documentos",
-        L"Control más O: elegir el mapa de teclas (Mix de siempre, Virtual DJ o Ana Lucía). En Virtual DJ la barra espaciadora reproduce o pausa; en Ana Lucía es el cue (sonando vuelve al cue; parado marca el cue; Shift más espacio marca el cue sin parar)",
+        L"Control más O: configuración con el mapa de teclas, el volumen maestro y el del micrófono en deslizadores. Mapa de teclas: (Mix de siempre, Virtual DJ o Ana Lucía). En Virtual DJ la barra espaciadora reproduce o pausa; en Ana Lucía es el cue (sonando vuelve al cue; parado marca el cue; Shift más espacio marca el cue sin parar)",
         L"Control más J: samples importados de tu Virtual DJ (carpeta Documentos, VirtualDJ, Sampler); categorías con Intro, Intro toca el sample, Escape vuelve",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
@@ -559,33 +559,49 @@ static void GuardarMapa() {
     char c = (char)('0' + g_mapaTeclas); DWORD n = 0; WriteFile(h, &c, 1, &n, nullptr); CloseHandle(h);
 }
 static void MostrarConfig(HWND padre) {
-    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"#32770", L"Configuración de teclas",
-                               WS_VISIBLE | WS_POPUP | WS_CAPTION | WS_SYSMENU, 140, 140, 460, 230, padre, nullptr, nullptr, nullptr);
-    HWND et = CreateWindowExW(0, L"STATIC", L"Mapa de teclas. Flechas para elegir, Intro para aceptar, Escape para cerrar.",
-                              WS_VISIBLE | WS_CHILD, 10, 8, 430, 36, dlg, nullptr, nullptr, nullptr);
-    SendMessageW(et, WM_SETFONT, (WPARAM)g_fuente, TRUE);
+    HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"#32770", L"Configuración",
+                               WS_VISIBLE | WS_POPUP | WS_CAPTION | WS_SYSMENU, 140, 140, 480, 330, padre, nullptr, nullptr, nullptr);
+    auto etiqueta = [&](const wchar_t* t, int y, int h) {
+        HWND e = CreateWindowExW(0, L"STATIC", t, WS_VISIBLE | WS_CHILD, 10, y, 450, h, dlg, nullptr, nullptr, nullptr);
+        SendMessageW(e, WM_SETFONT, (WPARAM)g_fuente, TRUE); return e; };
+    etiqueta(L"Mapa de teclas. Flechas para elegir, Intro para aceptar.", 8, 22);
     HWND lista = CreateWindowExW(0, L"LISTBOX", L"Mapa de teclas", WS_VISIBLE | WS_CHILD | WS_TABSTOP | LBS_NOTIFY,
-                                 10, 50, 430, 110, dlg, (HMENU)1, nullptr, nullptr);
+                                 10, 32, 450, 80, dlg, (HMENU)1, nullptr, nullptr);
     SendMessageW(lista, WM_SETFONT, (WPARAM)g_fuente, TRUE);
     for (auto n : NOMBRES_MAPA) SendMessageW(lista, LB_ADDSTRING, 0, (LPARAM)n);
     SendMessageW(lista, LB_SETCURSEL, g_mapaTeclas, 0);
+    etiqueta(L"Volumen maestro (0 a 100), flechas, Re Pág, Av Pág, Inicio y Fin.", 122, 22);
+    HWND bm = CreateWindowExW(0, TRACKBAR_CLASSW, L"Volumen maestro", WS_VISIBLE | WS_CHILD | WS_TABSTOP | TBS_HORZ,
+                              10, 146, 450, 34, dlg, (HMENU)2, nullptr, nullptr);
+    SendMessageW(bm, TBM_SETRANGE, TRUE, MAKELONG(0, 100));
+    SendMessageW(bm, TBM_SETPOS, TRUE, audio::LeerVolumenMaster());
+    SendMessageW(bm, TBM_SETPAGESIZE, 0, 10);
+    etiqueta(L"Volumen del micrófono (0 a 100).", 190, 22);
+    HWND bk = CreateWindowExW(0, TRACKBAR_CLASSW, L"Volumen del micrófono", WS_VISIBLE | WS_CHILD | WS_TABSTOP | TBS_HORZ,
+                              10, 214, 450, 34, dlg, (HMENU)3, nullptr, nullptr);
+    SendMessageW(bk, TBM_SETRANGE, TRUE, MAKELONG(0, 100));
+    SendMessageW(bk, TBM_SETPOS, TRUE, audio::LeerVolumenMic());
+    SendMessageW(bk, TBM_SETPAGESIZE, 0, 10);
+    etiqueta(L"Escape cierra.", 256, 22);
     SetFocus(lista);
     EnableWindow(padre, FALSE);
+    int ultM = audio::LeerVolumenMaster(), ultK = audio::LeerVolumenMic();
     MSG msg;
     while (IsWindow(dlg) && GetMessageW(&msg, nullptr, 0, 0)) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { DestroyWindow(dlg); break; }
-        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN && GetFocus() == lista) {
             int sel = (int)SendMessageW(lista, LB_GETCURSEL, 0, 0);
             if (sel >= 0 && sel < 3) {
                 g_mapaTeclas = sel; GuardarMapa();
-                DestroyWindow(dlg);
-                EnableWindow(padre, TRUE); SetForegroundWindow(padre);
                 voz::Decir(std::wstring(L"Mapa de teclas: ") + NOMBRES_MAPA[sel] + L".");
-                return;
             }
+            continue;
         }
         if (msg.message == WM_CLOSE && msg.hwnd == dlg) { DestroyWindow(dlg); break; }
         if (!IsDialogMessageW(dlg, &msg)) { TranslateMessage(&msg); DispatchMessageW(&msg); }
+        int m = (int)SendMessageW(bm, TBM_GETPOS, 0, 0), k = (int)SendMessageW(bk, TBM_GETPOS, 0, 0);
+        if (m != ultM) { ultM = m; audio::PonerVolumenMaster(m); voz::Decir(L"Volumen maestro, " + std::to_wstring(m) + L"."); }
+        if (k != ultK) { ultK = k; audio::PonerVolumenMic(k); voz::Decir(L"Micrófono, " + std::to_wstring(k) + L"."); }
     }
     EnableWindow(padre, TRUE);
     SetForegroundWindow(padre);

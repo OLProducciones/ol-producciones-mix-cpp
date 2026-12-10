@@ -79,6 +79,9 @@ bool PrenderMic();
 void ApagarMic();
 bool MicPrendido();
 void PonerVolumenMic(int v);   // 0..100
+void PonerVolumenMaster(int v); // 0..100 (volumen maestro: afecta altavoces y grabación)
+int LeerVolumenMic();
+int LeerVolumenMaster();
 void AlternarEcoMic();
 bool EcoMicPrendido();
 

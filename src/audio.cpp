@@ -43,6 +43,7 @@ static IAudioClient* g_micCli = nullptr;
 static IAudioCaptureClient* g_micCap = nullptr;
 static volatile bool g_micOn = false;
 static float g_micVol = 1.0f;
+static float g_master = 1.0f;
 static UINT32 g_micCan = 2;
 // Eco del micrófono: línea de retardo propia con realimentación
 static bool g_micEco = false;
@@ -190,6 +191,7 @@ static DWORD WINAPI HiloAudio(LPVOID) {
                 g_micCap->ReleaseBuffer(frames);
             }
         }
+        if (g_master != 1.0f) for (UINT32 f = 0; f < libres * CANALES; f++) out[f] *= g_master;
         // Saturación suave.
         for (UINT32 f = 0; f < libres * CANALES; f++) {
             if (out[f] > 1.f) out[f] = 1.f;
@@ -305,6 +307,9 @@ void AlternarEcoMic() {
     if (!g_micEco && g_ecoBuf) { memset(g_ecoBuf, 0, ECO_FRAMES * sizeof(float)); g_ecoPos = 0; }
 }
 bool EcoMicPrendido() { return g_micEco; }
+void PonerVolumenMaster(int v) { if (v < 0) v = 0; if (v > 100) v = 100; g_master = v / 100.0f; }
+int LeerVolumenMic() { return (int)(g_micVol * 100.0f + 0.5f); }
+int LeerVolumenMaster() { return (int)(g_master * 100.0f + 0.5f); }
 void PonerVolumenMic(int v) { if (v < 0) v = 0; if (v > 100) v = 100; g_micVol = v / 100.0f; }
 
 static void CabeceraWav(FILE* f, UINT32 frames) {
