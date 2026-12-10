@@ -14,6 +14,7 @@
 #include "compat.h"
 #include "tono.h"
 #include "packs.h"
+#include "samples.h"
 #include "biblioteca.h"
 
 #pragma comment(lib, "comctl32")
@@ -321,6 +322,7 @@ static void MostrarComandos(HWND padre) {
         L"R: empezar o parar la grabación de la mezcla en un archivo WAV (graba solo el audio del programa)",
         L"P: packs de música libre para mezclar; eliges el género y se descarga a Documentos",
         L"Control más O: elegir el mapa de teclas (Mix de siempre, Virtual DJ o Ana Lucía). En Virtual DJ la barra espaciadora reproduce o pausa; en Ana Lucía es el cue (sonando vuelve al cue; parado marca el cue; Shift más espacio marca el cue sin parar)",
+        L"Control más J: samples importados de tu Virtual DJ (carpeta Documentos, VirtualDJ, Sampler); categorías con Intro, Intro toca el sample, Escape vuelve",
         L"H: abrir esta lista de comandos",
         L"Tabulador: recorrer los botones",
         L"Escape: cerrar esta lista",
@@ -681,6 +683,7 @@ static bool AtajoTeclado(const MSG& msg) {
     switch (msg.wParam) {
     case 'Q': if (!ctrl) { TeclaQ(); return true; } break;
     case 'R': if (!ctrl) { AlternarGrabacion(); return true; } break;
+    case 'J': if (ctrl && !shift) { samples::MostrarDialogo(g_ventana); return true; } break;
     case 'P': if (!ctrl) { packs::MostrarDialogo(g_ventana); return true; } break;
     case 'L': if (!ctrl) { AbrirBiblioteca(); return true; } break;
     case 'I': if (!ctrl) { AlternarMic(); return true; } break;

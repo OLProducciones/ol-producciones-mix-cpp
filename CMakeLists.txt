@@ -9,6 +9,7 @@ add_executable(olmix WIN32
     src/update.cpp
     src/compat.cpp
     src/packs.cpp
+    src/samples.cpp
     src/fx.cpp
     src/biblioteca.cpp
     src/tono.cpp
