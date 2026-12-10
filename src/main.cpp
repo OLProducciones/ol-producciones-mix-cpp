@@ -225,8 +225,8 @@ static void TeclaQ() {
 
 // Cue estilo Virtual DJ: sonando = vuelve al cue y se detiene; parado o en pausa = marca el cue aquí.
 // Con Shift (o forzando) marca el cue en la posición actual aunque esté sonando.
-static void TeclaCue(bool marcarYa) {
-    int i = PlatoEfectos();
+static void TeclaCue(bool marcarYa, int deck = -1) {
+    int i = deck >= 0 ? deck : PlatoEfectos();
     audio::Plato p = audio::Info(i);
     if (!p.cargado) { voz::Decir(L"El plato " + std::to_wstring(i + 1) + L" no tiene música cargada."); return; }
     bool sonandoAhora = p.sonando && !p.pausado;
@@ -542,7 +542,7 @@ static void TempoNormalTodo() {
 // Atajos de teclado: se revisan en el bucle de mensajes, antes de que los
 // botones consuman las teclas. Devuelve true si la tecla ya quedó atendida.
 // Mapas de teclas (Control O): 0 Mix de siempre, 1 Virtual DJ, 2 Ana Lucía.
-static int g_mapaTeclas = 0;
+static int g_mapaTeclas = 1;   // por defecto: Virtual DJ (pedido del jefe)
 static const wchar_t* NOMBRES_MAPA[3] = { L"Mix de siempre", L"Virtual DJ", L"Ana Lucía" };
 static std::wstring ArchivoMapa() { return CarpetaExe() + L"mapa-teclas.txt"; }
 static void CargarMapa() {
@@ -589,6 +589,59 @@ static void MostrarConfig(HWND padre) {
     SetForegroundWindow(padre);
 }
 
+static void SincTempo(int i) {
+    if (g_tempo[i]) SendMessageW(g_tempo[i], TBM_SETPOS, TRUE, (LPARAM)(int)(audio::LeerTempo(i) * 100 + 0.5));
+}
+
+// Mapa de teclas por defecto de Virtual DJ (manual oficial, "Default keyboard mapping"):
+// cubierta izquierda = plato 1, derecha = plato 2. Alt más tecla.
+static bool TeclaVirtualDJ(WPARAM vk) {
+    struct E { WPARAM vk; int deck; int accion; };
+    // acciones: 1 play, 2 cue, 3 stop, 4 lazo, 5 lazo mitad, 6 lazo doble, 7 sync, 8 pitch menos, 9 pitch mas, 10 pitch normal, 20..27 pads 1..8, 30 pagina de pads
+    static const E tabla[] = {
+        {'1',0,1},{'2',0,2},{'3',0,3},{'4',0,4},{'5',0,5},{'6',0,6},{'Q',0,7},{'R',0,8},{'T',0,9},{'Y',0,10},
+        {'7',1,1},{'8',1,2},{'9',1,3},{'0',1,4},{VK_OEM_MINUS,1,5},{VK_OEM_PLUS,1,6},{'U',1,7},{'P',1,8},{VK_OEM_4,1,9},{VK_OEM_6,1,10},
+        {'A',0,20},{'S',0,21},{'D',0,22},{'F',0,23},{'Z',0,24},{'X',0,25},{'C',0,26},{'V',0,27},{'G',0,30},
+        {'J',1,20},{'K',1,21},{'L',1,22},{VK_OEM_1,1,23},{'M',1,24},{VK_OEM_COMMA,1,25},{VK_OEM_PERIOD,1,26},{VK_OEM_2,1,27},{VK_OEM_7,1,30},
+    };
+    for (const E& e : tabla) {
+        if (e.vk != vk) continue;
+        int i = e.deck;
+        audio::Plato p = audio::Info(i);
+        std::wstring n = std::to_wstring(i + 1);
+        if (e.accion >= 20) {
+            if (e.accion == 30) { g_paginaPads = g_paginaPads == 1 ? 2 : 1; voz::Decir(g_paginaPads == 1 ? L"Página de pads 1: ritmos." : L"Página de pads 2: efectos."); }
+            else TeclaPad(e.accion - 20);
+            return true;
+        }
+        if (!p.cargado) { voz::Decir(L"El plato " + n + L" no tiene música cargada."); return true; }
+        switch (e.accion) {
+        case 1: PlayPausa(i); break;
+        case 2: TeclaCue(false, i); break;
+        case 3: audio::Parar(i); ActualizarBotonPlay(i); voz::Decir(L"Plato " + n + L" detenido."); break;
+        case 4: { int r = audio::LazoAuto(i);
+                  if (r == -1) voz::Decir(L"Todavía no sé el ritmo del plato " + n + L"; cuando lo tenga, el lazo se arma.");
+                  else if (r == 0) voz::Decir(L"Lazo apagado en el plato " + n + L".");
+                  else voz::Decir(L"Lazo de " + std::to_wstring(r) + L" tiempos en el plato " + n + L"."); break; }
+        case 5: voz::Decir(audio::LazoMitad(i) ? L"Lazo a la mitad en el plato " + n + L"." : L"No hay lazo encendido en el plato " + n + L"."); break;
+        case 6: voz::Decir(audio::LazoDoble(i) ? L"Lazo al doble en el plato " + n + L"." : L"No hay lazo encendido en el plato " + n + L"."); break;
+        case 7: {
+            audio::Plato o = audio::Info(1 - i);
+            if (p.bpm <= 0 || o.bpm <= 0) { voz::Decir(L"Sync: falta el ritmo de uno de los dos platos."); break; }
+            double objetivo = o.bpm * audio::LeerTempo(1 - i);
+            int pct = (int)(objetivo / p.bpm * 100.0 + 0.5);
+            audio::PonerTempoPct(i, pct); SincTempo(i);
+            voz::Decir(L"Plato " + n + L" sincronizado con el plato " + std::to_wstring(2 - i) + L", velocidad " + std::to_wstring(pct) + L" por ciento.");
+            break; }
+        case 8: case 9: { double t = audio::AjustarTempo(i, e.accion == 8 ? -0.2 : 0.2); SincTempo(i);
+            voz::Decir(L"Plato " + n + L", velocidad " + std::to_wstring((int)(t * 1000 + 0.5) / 10) + L"," + std::to_wstring((int)(t * 1000 + 0.5) % 10) + L" por ciento."); break; }
+        case 10: audio::TempoNormal(i); SincTempo(i); voz::Decir(L"Plato " + n + L", velocidad normal."); break;
+        }
+        return true;
+    }
+    return false;
+}
+
 static bool AtajoTeclado(const MSG& msg) {
     bool ctrl = GetKeyState(VK_CONTROL) & 0x8000;
     bool shift = GetKeyState(VK_SHIFT) & 0x8000;
@@ -596,6 +649,24 @@ static bool AtajoTeclado(const MSG& msg) {
     GetClassNameW(GetFocus(), clase, 64);
     bool enTexto = _wcsicmp(clase, L"Edit") == 0;
     if (enTexto) return false;
+    if (g_mapaTeclas == 1 && (GetKeyState(VK_MENU) & 0x8000) && !ctrl && !shift) {
+        if (TeclaVirtualDJ(msg.wParam)) return true;
+        switch (msg.wParam) {
+        case VK_OEM_3: {   // Alt + acento grave: siguiente plato como "plato donde estás"
+            int i = (PlatoEfectos() + 1) % 4;
+            audio::Plato p = audio::Info(i);
+            HWND f = g_play[i]; if (f) SetFocus(f);
+            voz::Decir(L"Plato " + std::to_wstring(i + 1) + (p.cargado ? L", " + p.nombre : L", sin música") + L".");
+            return true; }
+        case VK_BACK: MezclaManual(); return true;
+        case VK_LEFT: Fundir(0); return true;
+        case VK_RIGHT: Fundir(1); return true;
+        case VK_UP: case VK_DOWN:
+            for (int k = 0; k < 4; k++) { audio::AjustarTempo(k, msg.wParam == VK_UP ? 0.2 : -0.2); SincTempo(k); }
+            voz::Decir(msg.wParam == VK_UP ? L"Velocidad de todos los platos, un poco más." : L"Velocidad de todos los platos, un poco menos.");
+            return true;
+        }
+    }
     if (ctrl && !shift && msg.wParam == 'O') { MostrarConfig(g_ventana); return true; }
     if (!ctrl && msg.wParam == VK_SPACE && g_mapaTeclas == 2) {
         // Ana Lucía: la barra espaciadora es el cue; con Shift marca el cue sin detener la música.
@@ -883,7 +954,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR lpCmdLine, int mostrar) {
             for (int i = 0; i < 4; i++) audio::PonerFreno(i, false);
             continue;
         }
-        if (msg.message == WM_KEYDOWN && AtajoTeclado(msg)) continue;
+        if ((msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN) && AtajoTeclado(msg)) continue;
         if (!IsDialogMessageW(g_ventana, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
